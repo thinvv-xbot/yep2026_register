@@ -19,7 +19,9 @@ const EMPTY_FORM: RegistrationFormData = {
   fullName: '',
   department: '',
   attendance: '',
-  phone: '',
+  guestCount: '',
+  guestNames: [],
+  declineReason: '',
   iconicTitle: '',
   signatureQuote: '',
 };
@@ -28,6 +30,16 @@ function pageToSpread(page: number): number {
   if (page <= 0) return 0;
   if (page <= 2) return 1;
   return 2;
+}
+
+function normalizeGuestNames(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map((item) => (typeof item === 'string' ? item : ''));
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value.split(',').map((item) => item.trim());
+  }
+  return [];
 }
 
 export default function App() {
@@ -45,7 +57,24 @@ export default function App() {
   const [formData, setFormData] = useState<RegistrationFormData>(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_FORM_KEY);
-      if (saved) return { ...EMPTY_FORM, ...JSON.parse(saved) };
+      if (saved) {
+        const parsed = JSON.parse(saved) as Record<string, unknown>;
+        return {
+          fullName: typeof parsed.fullName === 'string' ? parsed.fullName : '',
+          department: typeof parsed.department === 'string' ? parsed.department : '',
+          attendance:
+            parsed.attendance === 'yes' || parsed.attendance === 'no'
+              ? parsed.attendance
+              : '',
+          guestCount: typeof parsed.guestCount === 'string' ? parsed.guestCount : '',
+          guestNames: normalizeGuestNames(parsed.guestNames),
+          declineReason:
+            typeof parsed.declineReason === 'string' ? parsed.declineReason : '',
+          iconicTitle: typeof parsed.iconicTitle === 'string' ? parsed.iconicTitle : '',
+          signatureQuote:
+            typeof parsed.signatureQuote === 'string' ? parsed.signatureQuote : '',
+        };
+      }
     } catch {
       // Ignore storage access errors
     }
@@ -56,7 +85,26 @@ export default function App() {
     useState<SubmittedRegistration | null>(() => {
       try {
         const saved = window.localStorage.getItem(STORAGE_SUBMITTED_KEY);
-        if (saved) return JSON.parse(saved);
+        if (saved) {
+          const parsed = JSON.parse(saved) as Record<string, unknown>;
+          return {
+            fullName: typeof parsed.fullName === 'string' ? parsed.fullName : '',
+            department: typeof parsed.department === 'string' ? parsed.department : '',
+            attendance:
+              parsed.attendance === 'yes' || parsed.attendance === 'no'
+                ? parsed.attendance
+                : '',
+            guestCount: typeof parsed.guestCount === 'string' ? parsed.guestCount : '',
+            guestNames: normalizeGuestNames(parsed.guestNames),
+            declineReason:
+              typeof parsed.declineReason === 'string' ? parsed.declineReason : '',
+            iconicTitle: typeof parsed.iconicTitle === 'string' ? parsed.iconicTitle : '',
+            signatureQuote:
+              typeof parsed.signatureQuote === 'string' ? parsed.signatureQuote : '',
+            passId: typeof parsed.passId === 'string' ? parsed.passId : '',
+            submittedAt: typeof parsed.submittedAt === 'string' ? parsed.submittedAt : '',
+          };
+        }
       } catch {
         // Ignore storage access errors
       }

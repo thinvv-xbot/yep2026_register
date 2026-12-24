@@ -4,7 +4,9 @@ export interface RegistrationFormData {
   fullName: string;
   department: string;
   attendance: AttendanceOption;
-  phone: string;
+  guestCount: string;
+  guestNames: string[];
+  declineReason: string;
   iconicTitle: string;
   signatureQuote: string;
 }

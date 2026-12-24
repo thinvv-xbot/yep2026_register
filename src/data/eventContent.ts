@@ -46,14 +46,12 @@ export const INVITATION_COPY = {
 } as const;
 
 export const DEPARTMENTS = [
-  'Kỹ thuật & Công nghệ',
-  'Sản phẩm & Thiết kế',
-  'Marketing & Thương hiệu',
-  'Kinh doanh & Đối tác',
-  'Vận hành & Tài chính',
-  'Nhân sự & Văn hóa',
-  'Trải nghiệm khách hàng',
   'Ban Lãnh đạo',
+  'Chăm sóc khách hàng',
+  'Dev',
+  'Khối văn phòng',
+  'Kinh doanh',
+  'Triển khai',
   'Khác',
 ] as const;
 

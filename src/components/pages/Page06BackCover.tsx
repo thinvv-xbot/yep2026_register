@@ -161,7 +161,9 @@ export function Page06BackCover({
                     <p className="mt-0.5 truncate text-[11.5px] font-medium text-[#D6EBFF]">
                       {submittedRecord.department} ·{' '}
                       {submittedRecord.attendance === 'yes'
-                        ? 'Tham dự'
+                        ? Number(submittedRecord.guestCount) > 0
+                          ? `Tham dự (+${submittedRecord.guestCount} người thân)`
+                          : 'Tham dự'
                         : 'Không tham dự'}
                     </p>
                     {submittedRecord.iconicTitle && (

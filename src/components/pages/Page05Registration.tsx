@@ -6,6 +6,8 @@ import {
   ChevronDown,
   Edit3,
   Loader2,
+  Minus,
+  Plus,
   UserCheck,
   UserX,
 } from 'lucide-react';
@@ -41,9 +43,20 @@ function generatePassId(name: string): string {
   return `XBT-2026-${prefix}${String(1000 + hash).slice(0, 4)}`;
 }
 
+const MAX_GUESTS = 10;
+
+function parseGuestCount(raw: string): number {
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_GUESTS) return 0;
+  return parsed;
+}
+
 function validateField<K extends keyof RegistrationFormData>(
   key: K,
-  value: RegistrationFormData[K]
+  value: RegistrationFormData[K],
+  formData?: RegistrationFormData
 ): string | undefined {
   if (key === 'fullName') {
     const trimmed = String(value).trim();
@@ -56,11 +69,18 @@ function validateField<K extends keyof RegistrationFormData>(
   if (key === 'attendance') {
     if (!value) return 'Vui lòng xác nhận tham dự.';
   }
-  if (key === 'phone') {
+  if (key === 'guestCount' && formData?.attendance === 'yes') {
     const trimmed = String(value).trim();
-    if (trimmed && trimmed.replace(/\D/g, '').length < 7) {
-      return 'Kiểm tra lại số hoặc để trống.';
+    if (trimmed !== '') {
+      const parsed = Number(trimmed);
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_GUESTS) {
+        return `Nhập số từ 0 đến ${MAX_GUESTS}.`;
+      }
     }
+  }
+  if (key === 'declineReason' && formData?.attendance === 'no') {
+    const trimmed = String(value).trim();
+    if (!trimmed) return 'Vui lòng nhập lí do không thể tham dự.';
   }
   return undefined;
 }
@@ -82,6 +102,7 @@ export function Page05Registration({
   const [focusedField, setFocusedField] = useState<keyof RegistrationFormData | null>(
     null
   );
+  const [focusedGuestIndex, setFocusedGuestIndex] = useState<number | null>(null);
   const submitTimerRef = useRef<number | null>(null);
   const stageTimerRef = useRef<number | null>(null);
 
@@ -96,15 +117,17 @@ export function Page05Registration({
     e.stopPropagation();
   };
 
+  const requiredTotal = formData.attendance === 'no' ? 4 : 3;
   const requiredCompleted =
     (formData.fullName.trim().length >= 2 ? 1 : 0) +
     (formData.department.trim() ? 1 : 0) +
-    (formData.attendance ? 1 : 0);
+    (formData.attendance ? 1 : 0) +
+    (formData.attendance === 'no' && formData.declineReason.trim() ? 1 : 0);
 
   const handleBlur = (key: keyof RegistrationFormData) => {
     setFocusedField((prev) => (prev === key ? null : prev));
     setTouched((prev) => ({ ...prev, [key]: true }));
-    const err = validateField(key, formData[key]);
+    const err = validateField(key, formData[key], formData);
     setErrors((prev) => ({ ...prev, [key]: err }));
   };
 
@@ -112,9 +135,20 @@ export function Page05Registration({
     key: K,
     value: RegistrationFormData[K]
   ) => {
+    const nextForm = { ...formData, [key]: value };
     onChangeField(key, value);
+    if (key === 'attendance') {
+      setErrors((prev) => ({
+        ...prev,
+        attendance: undefined,
+        guestCount: undefined,
+        guestNames: undefined,
+        declineReason: undefined,
+      }));
+      return;
+    }
     if (touched[key] || errors[key]) {
-      const err = validateField(key, value);
+      const err = validateField(key, value, nextForm);
       setErrors((prev) => ({ ...prev, [key]: err }));
     }
   };
@@ -123,10 +157,26 @@ export function Page05Registration({
     e.preventDefault();
     if (isSubmitting) return;
 
-    setTouched({ fullName: true, department: true, attendance: true, phone: true });
+    const fieldsToValidate: (keyof RegistrationFormData)[] = [
+      'fullName',
+      'department',
+      'attendance',
+    ];
+    if (formData.attendance === 'yes') fieldsToValidate.push('guestCount');
+    if (formData.attendance === 'no') fieldsToValidate.push('declineReason');
+
+    setTouched((prev) => ({
+      ...prev,
+      fullName: true,
+      department: true,
+      attendance: true,
+      guestCount: formData.attendance === 'yes',
+      declineReason: formData.attendance === 'no',
+    }));
+
     const nextErrors: ValidationErrors = {};
-    (['fullName', 'department', 'attendance', 'phone'] as const).forEach((key) => {
-      const err = validateField(key, formData[key]);
+    fieldsToValidate.forEach((key) => {
+      const err = validateField(key, formData[key], formData);
       if (err) nextErrors[key] = err;
     });
     setErrors(nextErrors);
@@ -145,10 +195,24 @@ export function Page05Registration({
           ? submittedRecord.passId
           : generatePassId(formData.fullName);
 
+      const isAttending = formData.attendance === 'yes';
+      const activeGuestCount = isAttending ? parseGuestCount(formData.guestCount) : 0;
+      const normalizedGuestCount =
+        isAttending && activeGuestCount > 0 ? String(activeGuestCount) : '';
+      const normalizedGuestNames =
+        isAttending && activeGuestCount > 0
+          ? Array.from({ length: activeGuestCount }, (_, i) =>
+              (formData.guestNames[i] ?? '').trim()
+            ).filter(Boolean)
+          : [];
+      const normalizedDeclineReason = !isAttending ? formData.declineReason.trim() : '';
+
       onSubmitSuccess({
         ...formData,
         fullName: formData.fullName.trim(),
-        phone: formData.phone.trim(),
+        guestCount: normalizedGuestCount,
+        guestNames: normalizedGuestNames,
+        declineReason: normalizedDeclineReason,
         iconicTitle: formData.iconicTitle.trim(),
         signatureQuote: formData.signatureQuote.trim(),
         passId,
@@ -159,6 +223,23 @@ export function Page05Registration({
     }, 1050);
   };
 
+  const activeGuestCount = parseGuestCount(formData.guestCount);
+  const isGuestCountValid = !errors.guestCount && activeGuestCount > 0;
+
+  const handleStepGuests = (delta: number) => {
+    const next = Math.max(0, Math.min(MAX_GUESTS, activeGuestCount + delta));
+    setTouched((prev) => ({ ...prev, guestCount: true }));
+    handleUpdate('guestCount', next === 0 ? '' : String(next));
+  };
+
+  const handleGuestNameChange = (index: number, value: string) => {
+    const nextNames = Array.from(
+      { length: Math.max(formData.guestNames.length, activeGuestCount, index + 1) },
+      (_, i) => (i === index ? value : formData.guestNames[i] ?? '')
+    );
+    onChangeField('guestNames', nextNames);
+  };
+
   const quickTitles = ICONIC_TITLE_SUGGESTIONS.slice(0, 2);
 
   return (
@@ -166,12 +247,12 @@ export function Page05Registration({
       <PageFolioHeader pageNumber="03" sectionTitle="Danh Sách VIP" align="right" tone="light" />
 
       {/* Compact editorial heading + live completion strip */}
-      <div className="relative z-10 mt-3 flex items-end justify-between gap-3 border-b border-[#081228]/15 pb-2.5">
+      <div className="relative z-10 mt-2.5 flex items-end justify-between gap-3 border-b border-[#081228]/15 pb-2">
         <div className="min-w-0">
           <p className="font-mono text-[9.5px] font-medium tracking-[0.22em] text-[#126BFF] uppercase">
             Đăng ký RSVP · Ấn bản 2026
           </p>
-          <h2 className="mt-0.5 font-display text-[22px] font-black italic leading-[0.98] ink-headline uppercase">
+          <h2 className="mt-0.5 font-display text-[21px] font-black italic leading-[0.98] ink-headline uppercase">
             TÊN CỦA BẠN
             <br />
             XỨNG ĐÁNG CÓ MẶT.
@@ -181,13 +262,13 @@ export function Page05Registration({
         {!showSuccessView && (
           <div className="shrink-0 text-right">
             <span className="block font-mono text-[9.5px] tracking-[0.1em] text-[#43536E] tabular-nums">
-              {requiredCompleted} / 3 hoàn tất
+              {requiredCompleted} / {requiredTotal} hoàn tất
             </span>
             <div className="mt-1 h-[2.5px] w-14 overflow-hidden bg-[#081228]/12">
               <motion.div
                 className="h-full bg-[#126BFF]"
                 initial={false}
-                animate={{ width: `${(requiredCompleted / 3) * 100}%` }}
+                animate={{ width: `${(requiredCompleted / requiredTotal) * 100}%` }}
                 transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
               />
             </div>
@@ -195,7 +276,7 @@ export function Page05Registration({
         )}
       </div>
 
-      <div className="relative z-10 flex min-h-0 flex-1 flex-col pt-3">
+      <div className="relative z-10 flex min-h-0 flex-1 flex-col pt-2.5">
         <AnimatePresence mode="wait" initial={false}>
           {showSuccessView && submittedRecord ? (
             <motion.div
@@ -250,6 +331,36 @@ export function Page05Registration({
                         : 'Gửi lời chúc'}
                     </dd>
                   </div>
+                  {submittedRecord.attendance === 'yes' &&
+                    (Number(submittedRecord.guestCount) > 0 ||
+                      submittedRecord.guestNames.length > 0) && (
+                      <div className="flex items-start justify-between gap-3 py-2.5">
+                        <dt className="shrink-0 font-mono text-[10px] tracking-[0.16em] text-[#4D5D78] uppercase">
+                          Người thân
+                        </dt>
+                        <dd className="max-w-[240px] text-right text-[#16223A]">
+                          {Number(submittedRecord.guestCount) > 0
+                            ? `${submittedRecord.guestCount} người`
+                            : ''}
+                          {Number(submittedRecord.guestCount) > 0 &&
+                          submittedRecord.guestNames.length > 0
+                            ? ' · '
+                            : ''}
+                          {submittedRecord.guestNames.join(', ')}
+                        </dd>
+                      </div>
+                    )}
+                  {submittedRecord.attendance === 'no' &&
+                    submittedRecord.declineReason && (
+                      <div className="flex items-start justify-between gap-3 py-2.5">
+                        <dt className="shrink-0 font-mono text-[10px] tracking-[0.16em] text-[#4D5D78] uppercase">
+                          Lí do
+                        </dt>
+                        <dd className="max-w-[230px] text-right text-[#16223A]">
+                          {submittedRecord.declineReason}
+                        </dd>
+                      </div>
+                    )}
                   {submittedRecord.iconicTitle && (
                     <div className="flex items-center justify-between gap-3 py-2.5">
                       <dt className="font-mono text-[10px] tracking-[0.16em] text-[#4D5D78] uppercase">
@@ -304,12 +415,12 @@ export function Page05Registration({
               className="flex flex-1 flex-col justify-between"
             >
               {/* Fixed-height grid slots keep zero layout shift even when all errors show */}
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 {/* Row 1: Full Name */}
                 <div>
                   <label
                     htmlFor="icon-fullname"
-                    className={`mb-1 flex items-center justify-between text-[10px] font-semibold tracking-[0.15em] uppercase ${
+                    className={`mb-0.5 flex items-center justify-between text-[10px] font-semibold tracking-[0.15em] uppercase ${
                       focusedField === 'fullName' ? 'text-[#081228]' : 'text-[#3A4A66]'
                     }`}
                   >
@@ -336,7 +447,7 @@ export function Page05Registration({
                       onBlur={() => handleBlur('fullName')}
                       onChange={(e) => handleUpdate('fullName', e.target.value)}
                       placeholder="VD: Nguyễn Minh Anh"
-                      className={`h-[40px] w-full border bg-white/90 px-3 text-[13px] text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
+                      className={`h-[36px] w-full border bg-white/90 px-3 text-[12.5px] text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
                         errors.fullName
                           ? 'border-rose-600/75'
                           : focusedField === 'fullName'
@@ -351,7 +462,7 @@ export function Page05Registration({
                       aria-hidden="true"
                     />
                   </div>
-                  <p className="mt-0.5 flex h-[15px] items-center gap-1 text-[10px] font-medium text-rose-700">
+                  <p className="mt-0.5 flex h-[13px] items-center gap-1 text-[9.5px] font-medium text-rose-700">
                     {errors.fullName && (
                       <>
                         <AlertCircle className="h-3 w-3 shrink-0" />
@@ -361,113 +472,66 @@ export function Page05Registration({
                   </p>
                 </div>
 
-                {/* Row 2: Department & Phone */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="icon-department"
-                      className={`mb-1 block text-[10px] font-semibold tracking-[0.15em] uppercase ${
-                        focusedField === 'department' ? 'text-[#081228]' : 'text-[#3A4A66]'
+                {/* Row 2: Department (full width after removing phone field) */}
+                <div>
+                  <label
+                    htmlFor="icon-department"
+                    className={`mb-0.5 block text-[10px] font-semibold tracking-[0.15em] uppercase ${
+                      focusedField === 'department' ? 'text-[#081228]' : 'text-[#3A4A66]'
+                    }`}
+                  >
+                    Phòng ban <span className="text-[#126BFF]">*</span>
+                  </label>
+                  <div className="relative">
+                    <select
+                      id="icon-department"
+                      value={formData.department}
+                      onFocus={() => setFocusedField('department')}
+                      onBlur={() => handleBlur('department')}
+                      onChange={(e) => handleUpdate('department', e.target.value)}
+                      className={`h-[36px] w-full appearance-none border bg-white/90 pl-3 pr-8 text-[12.5px] text-[#081228] transition-all focus:bg-white focus:outline-none ${
+                        errors.department
+                          ? 'border-rose-600/75'
+                          : focusedField === 'department'
+                          ? 'border-[#126BFF]'
+                          : 'border-[#081228]/16'
                       }`}
                     >
-                      Phòng ban <span className="text-[#126BFF]">*</span>
-                    </label>
-                    <div className="relative">
-                      <select
-                        id="icon-department"
-                        value={formData.department}
-                        onFocus={() => setFocusedField('department')}
-                        onBlur={() => handleBlur('department')}
-                        onChange={(e) => handleUpdate('department', e.target.value)}
-                        className={`h-[40px] w-full appearance-none border bg-white/90 pl-2.5 pr-7 text-[12.5px] text-[#081228] transition-all focus:bg-white focus:outline-none ${
-                          errors.department
-                            ? 'border-rose-600/75'
-                            : focusedField === 'department'
-                            ? 'border-[#126BFF]'
-                            : 'border-[#081228]/16'
-                        }`}
-                      >
-                        <option value="" className="bg-white text-[#64748B]">
-                          Chọn phòng ban...
+                      <option value="" className="bg-white text-[#64748B]">
+                        Chọn phòng ban...
+                      </option>
+                      {DEPARTMENTS.map((dept) => (
+                        <option key={dept} value={dept} className="bg-white text-[#081228]">
+                          {dept}
                         </option>
-                        {DEPARTMENTS.map((dept) => (
-                          <option key={dept} value={dept} className="bg-white text-[#081228]">
-                            {dept}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#4D5D78]" />
-                      <span
-                        className={`pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-center bg-[#126BFF] transition-transform duration-200 ${
-                          focusedField === 'department' ? 'scale-x-100' : 'scale-x-0'
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </div>
-                    <p className="mt-0.5 flex h-[15px] items-center gap-1 text-[10px] font-medium text-rose-700">
-                      {errors.department && (
-                        <>
-                          <AlertCircle className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{errors.department}</span>
-                        </>
-                      )}
-                    </p>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="icon-phone"
-                      className={`mb-1 flex items-center justify-between text-[10px] font-semibold tracking-[0.15em] uppercase ${
-                        focusedField === 'phone' ? 'text-[#081228]' : 'text-[#3A4A66]'
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#4D5D78]" />
+                    <span
+                      className={`pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-center bg-[#126BFF] transition-transform duration-200 ${
+                        focusedField === 'department' ? 'scale-x-100' : 'scale-x-0'
                       }`}
-                    >
-                      <span>Số điện thoại</span>
-                      <span className="font-mono text-[8.5px] text-[#6B7A94]">Tùy chọn</span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        id="icon-phone"
-                        type="tel"
-                        autoComplete="tel"
-                        value={formData.phone}
-                        onFocus={() => setFocusedField('phone')}
-                        onBlur={() => handleBlur('phone')}
-                        onChange={(e) => handleUpdate('phone', e.target.value)}
-                        placeholder="090 123 4567"
-                        className={`h-[40px] w-full border bg-white/90 px-2.5 text-[12.5px] text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
-                          errors.phone
-                            ? 'border-rose-600/75'
-                            : focusedField === 'phone'
-                            ? 'border-[#126BFF]'
-                            : 'border-[#081228]/16'
-                        }`}
-                      />
-                      <span
-                        className={`pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-center bg-[#126BFF] transition-transform duration-200 ${
-                          focusedField === 'phone' ? 'scale-x-100' : 'scale-x-0'
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </div>
-                    <p className="mt-0.5 flex h-[15px] items-center gap-1 text-[10px] font-medium text-rose-700">
-                      {errors.phone && (
-                        <>
-                          <AlertCircle className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{errors.phone}</span>
-                        </>
-                      )}
-                    </p>
+                      aria-hidden="true"
+                    />
                   </div>
+                  <p className="mt-0.5 flex h-[13px] items-center gap-1 text-[9.5px] font-medium text-rose-700">
+                    {errors.department && (
+                      <>
+                        <AlertCircle className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{errors.department}</span>
+                      </>
+                    )}
+                  </p>
                 </div>
 
                 {/* Row 3: Attendance Cards */}
-                <fieldset className="border-t border-[#081228]/12 pt-2.5">
-                  <legend className="mb-1.5 text-[10px] font-semibold tracking-[0.15em] text-[#3A4A66] uppercase">
+                <fieldset className="border-t border-[#081228]/12 pt-2">
+                  <legend className="mb-1 text-[10px] font-semibold tracking-[0.15em] text-[#3A4A66] uppercase">
                     Xác nhận tham dự <span className="text-[#126BFF]">*</span>
                   </legend>
                   <div className="grid grid-cols-2 gap-3">
                     <label
-                      className={`flex h-[58px] cursor-pointer items-center gap-2.5 border px-3 transition-all ${
+                      className={`flex h-[52px] cursor-pointer items-center gap-2.5 border px-3 transition-all ${
                         formData.attendance === 'yes'
                           ? 'border-[#126BFF] bg-[#126BFF]/[0.07]'
                           : 'border-[#081228]/16 bg-white/85 hover:border-[#081228]/38'
@@ -504,7 +568,7 @@ export function Page05Registration({
                     </label>
 
                     <label
-                      className={`flex h-[58px] cursor-pointer items-center gap-2.5 border px-3 transition-all ${
+                      className={`flex h-[52px] cursor-pointer items-center gap-2.5 border px-3 transition-all ${
                         formData.attendance === 'no'
                           ? 'border-[#126BFF] bg-[#126BFF]/[0.07]'
                           : 'border-[#081228]/16 bg-white/85 hover:border-[#081228]/38'
@@ -540,7 +604,7 @@ export function Page05Registration({
                       </span>
                     </label>
                   </div>
-                  <p className="mt-0.5 flex h-[15px] items-center gap-1 text-[10px] font-medium text-rose-700">
+                  <p className="mt-0.5 flex h-[13px] items-center gap-1 text-[9.5px] font-medium text-rose-700">
                     {errors.attendance && (
                       <>
                         <AlertCircle className="h-3 w-3 shrink-0" />
@@ -550,9 +614,223 @@ export function Page05Registration({
                   </p>
                 </fieldset>
 
-                {/* Row 4: Optional Iconic Title */}
-                <div className="border-t border-[#081228]/12 pt-2.5">
-                  <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
+                {/* Row 4: Conditional fields based on attendance */}
+                <AnimatePresence initial={false} mode="wait">
+                  {formData.attendance === 'yes' && (
+                    <motion.div
+                      key="attending-guests"
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                      className="overflow-hidden"
+                    >
+                      <div className="border-t border-[#081228]/12 pt-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <label
+                              htmlFor="icon-guest-count"
+                              className={`block text-[10px] font-semibold tracking-[0.14em] uppercase ${
+                                focusedField === 'guestCount'
+                                  ? 'text-[#081228]'
+                                  : 'text-[#3A4A66]'
+                              }`}
+                            >
+                              Người thân đi cùng
+                            </label>
+                            <p className="font-mono text-[8.5px] text-[#6B7A94]">
+                              {isGuestCountValid
+                                ? `Nhập tên ${activeGuestCount} người (nếu có)`
+                                : `Tối đa ${MAX_GUESTS} người`}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center">
+                            <button
+                              type="button"
+                              aria-label="Giảm số người thân"
+                              disabled={activeGuestCount <= 0}
+                              onClick={() => handleStepGuests(-1)}
+                              className="flex h-[30px] w-[30px] items-center justify-center border border-[#081228]/18 bg-white/90 text-[#16223A] transition-colors hover:border-[#126BFF] hover:text-[#126BFF] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                            >
+                              <Minus className="h-3 w-3" />
+                            </button>
+                            <div className="relative">
+                              <input
+                                id="icon-guest-count"
+                                type="number"
+                                inputMode="numeric"
+                                min={0}
+                                max={MAX_GUESTS}
+                                step={1}
+                                value={formData.guestCount}
+                                onFocus={() => setFocusedField('guestCount')}
+                                onBlur={() => handleBlur('guestCount')}
+                                onChange={(e) => handleUpdate('guestCount', e.target.value)}
+                                placeholder="0"
+                                className={`h-[30px] w-11 appearance-none border-y bg-white/95 text-center text-[12.5px] font-semibold text-[#081228] tabular-nums placeholder:text-[#7A889E] focus:bg-white focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ${
+                                  errors.guestCount
+                                    ? 'border-rose-600/75'
+                                    : focusedField === 'guestCount'
+                                    ? 'border-[#126BFF]'
+                                    : 'border-[#081228]/18'
+                                }`}
+                              />
+                              <span
+                                className={`pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-center bg-[#126BFF] transition-transform duration-200 ${
+                                  focusedField === 'guestCount' ? 'scale-x-100' : 'scale-x-0'
+                                }`}
+                                aria-hidden="true"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              aria-label="Tăng số người thân"
+                              disabled={activeGuestCount >= MAX_GUESTS}
+                              onClick={() => handleStepGuests(1)}
+                              className="flex h-[30px] w-[30px] items-center justify-center border border-[#081228]/18 bg-white/90 text-[#16223A] transition-colors hover:border-[#126BFF] hover:text-[#126BFF] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {errors.guestCount && (
+                          <p className="mt-1 flex items-center gap-1 text-[9.5px] font-medium text-rose-700">
+                            <AlertCircle className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{errors.guestCount}</span>
+                          </p>
+                        )}
+
+                        {isGuestCountValid && (
+                          <div
+                            onWheel={(e) => e.stopPropagation()}
+                            onPointerDown={stopFlipDrag}
+                            className="mt-1.5 max-h-[76px] overflow-y-auto pr-0.5"
+                          >
+                            <div
+                              className={`grid gap-1.5 ${
+                                activeGuestCount === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                              }`}
+                            >
+                              {Array.from({ length: activeGuestCount }, (_, idx) => {
+                                const inputId = `icon-guest-name-${idx}`;
+                                const isFocused = focusedGuestIndex === idx;
+                                return (
+                                  <div key={inputId} className="relative">
+                                    <label htmlFor={inputId} className="sr-only">
+                                      Tên người thân {idx + 1}
+                                    </label>
+                                    <span
+                                      className={`pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 font-mono text-[9px] font-semibold tabular-nums ${
+                                        isFocused ? 'text-[#126BFF]' : 'text-[#6B7A94]'
+                                      }`}
+                                      aria-hidden="true"
+                                    >
+                                      {String(idx + 1).padStart(2, '0')}
+                                    </span>
+                                    <input
+                                      id={inputId}
+                                      type="text"
+                                      value={formData.guestNames[idx] ?? ''}
+                                      onFocus={() => setFocusedGuestIndex(idx)}
+                                      onBlur={() =>
+                                        setFocusedGuestIndex((prev) =>
+                                          prev === idx ? null : prev
+                                        )
+                                      }
+                                      onChange={(e) =>
+                                        handleGuestNameChange(idx, e.target.value)
+                                      }
+                                      placeholder={`Tên người thân ${idx + 1}`}
+                                      className={`h-[32px] w-full border bg-white/90 pl-7 pr-2 text-[12px] text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
+                                        isFocused
+                                          ? 'border-[#126BFF]'
+                                          : 'border-[#081228]/16'
+                                      }`}
+                                    />
+                                    <span
+                                      className={`pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-center bg-[#126BFF] transition-transform duration-200 ${
+                                        isFocused ? 'scale-x-100' : 'scale-x-0'
+                                      }`}
+                                      aria-hidden="true"
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+
+                  {formData.attendance === 'no' && (
+                    <motion.div
+                      key="decline-reason"
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                      className="overflow-hidden"
+                    >
+                      <div className="border-t border-[#081228]/12 pt-2">
+                        <label
+                          htmlFor="icon-decline-reason"
+                          className={`mb-0.5 flex items-center justify-between text-[10px] font-semibold tracking-[0.15em] uppercase ${
+                            focusedField === 'declineReason'
+                              ? 'text-[#081228]'
+                              : 'text-[#3A4A66]'
+                          }`}
+                        >
+                          <span>
+                            Lí do không thể tham dự <span className="text-[#126BFF]">*</span>
+                          </span>
+                          <span className="font-mono text-[8.5px] text-[#6B7A94] tabular-nums">
+                            {formData.declineReason.length} / 160
+                          </span>
+                        </label>
+                        <div className="relative">
+                          <textarea
+                            id="icon-decline-reason"
+                            rows={2}
+                            maxLength={160}
+                            value={formData.declineReason}
+                            onFocus={() => setFocusedField('declineReason')}
+                            onBlur={() => handleBlur('declineReason')}
+                            onChange={(e) => handleUpdate('declineReason', e.target.value)}
+                            placeholder="VD: Trùng lịch công tác, việc gia đình..."
+                            className={`h-[44px] w-full resize-none border bg-white/90 px-3 py-1.5 text-[12px] leading-snug text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
+                              errors.declineReason
+                                ? 'border-rose-600/75'
+                                : focusedField === 'declineReason'
+                                ? 'border-[#126BFF]'
+                                : 'border-[#081228]/16'
+                            }`}
+                          />
+                          <span
+                            className={`pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-center bg-[#126BFF] transition-transform duration-200 ${
+                              focusedField === 'declineReason' ? 'scale-x-100' : 'scale-x-0'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <p className="mt-0.5 flex h-[13px] items-center gap-1 text-[9.5px] font-medium text-rose-700">
+                          {errors.declineReason && (
+                            <>
+                              <AlertCircle className="h-3 w-3 shrink-0" />
+                              <span className="truncate">{errors.declineReason}</span>
+                            </>
+                          )}
+                        </p>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Row 5: Optional Iconic Title */}
+                <div className="border-t border-[#081228]/12 pt-2">
+                  <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px]">
                     <label
                       htmlFor="icon-title"
                       className={`font-semibold tracking-[0.15em] uppercase ${
@@ -583,7 +861,7 @@ export function Page05Registration({
                       onBlur={() => handleBlur('iconicTitle')}
                       onChange={(e) => handleUpdate('iconicTitle', e.target.value)}
                       placeholder="VD: Kiến trúc sư đêm khuya"
-                      className={`h-[38px] w-full border bg-white/90 px-3 text-[12.5px] text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
+                      className={`h-[36px] w-full border bg-white/90 px-3 text-[12.5px] text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
                         focusedField === 'iconicTitle'
                           ? 'border-[#126BFF]'
                           : 'border-[#081228]/16'
@@ -598,11 +876,11 @@ export function Page05Registration({
                   </div>
                 </div>
 
-                {/* Row 5: Optional Signature Quote */}
-                <div className="pt-2">
+                {/* Row 6: Optional Signature Quote */}
+                <div className="pt-1.5">
                   <label
                     htmlFor="icon-quote"
-                    className={`mb-1 flex items-center justify-between text-[10px] font-semibold tracking-[0.15em] uppercase ${
+                    className={`mb-0.5 flex items-center justify-between text-[10px] font-semibold tracking-[0.15em] uppercase ${
                       focusedField === 'signatureQuote' ? 'text-[#081228]' : 'text-[#3A4A66]'
                     }`}
                   >
@@ -623,7 +901,7 @@ export function Page05Registration({
                       onBlur={() => handleBlur('signatureQuote')}
                       onChange={(e) => handleUpdate('signatureQuote', e.target.value)}
                       placeholder="Một câu ngắn tóm gọn hành trình 2026..."
-                      className={`h-[56px] w-full resize-none border bg-white/90 px-3 py-2 text-[12px] leading-snug text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
+                      className={`h-[46px] w-full resize-none border bg-white/90 px-3 py-1.5 text-[12px] leading-snug text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
                         focusedField === 'signatureQuote'
                           ? 'border-[#126BFF]'
                           : 'border-[#081228]/16'
@@ -640,11 +918,11 @@ export function Page05Registration({
               </div>
 
               {/* Submit Button */}
-              <div className="border-t border-[#081228]/14 pt-3">
+              <div className="border-t border-[#081228]/14 pt-2.5">
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="group flex h-11 w-full items-center justify-center gap-2 bg-[#126BFF] px-4 font-display text-xs font-extrabold italic tracking-[0.12em] text-white uppercase shadow-[0_8px_20px_-8px_rgba(18,107,255,0.55)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#0D59DB] disabled:translate-y-0 disabled:cursor-wait disabled:opacity-85 cursor-pointer"
+                  className="group flex h-10 w-full items-center justify-center gap-2 bg-[#126BFF] px-4 font-display text-xs font-extrabold italic tracking-[0.12em] text-white uppercase shadow-[0_8px_20px_-8px_rgba(18,107,255,0.55)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#0D59DB] disabled:translate-y-0 disabled:cursor-wait disabled:opacity-85 cursor-pointer"
                 >
                   {isSubmitting ? (
                     <>
