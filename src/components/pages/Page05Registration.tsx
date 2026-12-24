@@ -19,6 +19,10 @@ import type {
   ValidationErrors,
 } from '../../types/magazine';
 import { PageFolioHeader } from '../MagazineChrome';
+import {
+  isGoogleSheetsConfigured,
+  submitRegistrationToSheet,
+} from '../../services/googleSheets';
 
 interface Page05RegistrationProps {
   formData: RegistrationFormData;
@@ -96,6 +100,7 @@ export function Page05Registration({
   const [touched, setTouched] = useState<TouchedFields>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitStage, setSubmitStage] = useState<'reserving' | 'issuing'>('reserving');
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [showSuccessView, setShowSuccessView] = useState<boolean>(
     submittedRecord !== null
   );
@@ -105,11 +110,25 @@ export function Page05Registration({
   const [focusedGuestIndex, setFocusedGuestIndex] = useState<number | null>(null);
   const submitTimerRef = useRef<number | null>(null);
   const stageTimerRef = useRef<number | null>(null);
+  const formBodyRef = useRef<HTMLDivElement | null>(null);
+  const scrollTimerRef = useRef<number | null>(null);
+
+  const scrollFormToBottom = () => {
+    if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = window.setTimeout(() => {
+      const el = formBodyRef.current;
+      if (el) {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      }
+      scrollTimerRef.current = null;
+    }, 240);
+  };
 
   useEffect(() => {
     return () => {
       if (submitTimerRef.current !== null) window.clearTimeout(submitTimerRef.current);
       if (stageTimerRef.current !== null) window.clearTimeout(stageTimerRef.current);
+      if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
     };
   }, []);
 
@@ -137,6 +156,7 @@ export function Page05Registration({
   ) => {
     const nextForm = { ...formData, [key]: value };
     onChangeField(key, value);
+    if (submitError) setSubmitError(null);
     if (key === 'attendance') {
       setErrors((prev) => ({
         ...prev,
@@ -145,7 +165,13 @@ export function Page05Registration({
         guestNames: undefined,
         declineReason: undefined,
       }));
+      scrollFormToBottom();
       return;
+    }
+    if (key === 'guestCount') {
+      if (parseGuestCount(String(value)) > parseGuestCount(formData.guestCount)) {
+        scrollFormToBottom();
+      }
     }
     if (touched[key] || errors[key]) {
       const err = validateField(key, value, nextForm);
@@ -153,9 +179,10 @@ export function Page05Registration({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
+    setSubmitError(null);
 
     const fieldsToValidate: (keyof RegistrationFormData)[] = [
       'fullName',
@@ -182,42 +209,62 @@ export function Page05Registration({
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
+    const passId =
+      submittedRecord &&
+      submittedRecord.fullName.trim().toLowerCase() ===
+        formData.fullName.trim().toLowerCase()
+        ? submittedRecord.passId
+        : generatePassId(formData.fullName);
+
+    const isAttending = formData.attendance === 'yes';
+    const activeGuestCount = isAttending ? parseGuestCount(formData.guestCount) : 0;
+    const normalizedGuestCount =
+      isAttending && activeGuestCount > 0 ? String(activeGuestCount) : '';
+    const normalizedGuestNames =
+      isAttending && activeGuestCount > 0
+        ? Array.from({ length: activeGuestCount }, (_, i) =>
+            (formData.guestNames[i] ?? '').trim()
+          ).filter(Boolean)
+        : [];
+    const normalizedDeclineReason = !isAttending ? formData.declineReason.trim() : '';
+
+    const record: SubmittedRegistration = {
+      ...formData,
+      fullName: formData.fullName.trim(),
+      guestCount: normalizedGuestCount,
+      guestNames: normalizedGuestNames,
+      declineReason: normalizedDeclineReason,
+      iconicTitle: formData.iconicTitle.trim(),
+      signatureQuote: formData.signatureQuote.trim(),
+      passId,
+      submittedAt: new Date().toISOString(),
+    };
+
     setIsSubmitting(true);
     setSubmitStage('reserving');
 
+    if (stageTimerRef.current !== null) window.clearTimeout(stageTimerRef.current);
     stageTimerRef.current = window.setTimeout(() => setSubmitStage('issuing'), 520);
 
+    if (isGoogleSheetsConfigured()) {
+      const syncResult = await submitRegistrationToSheet(record);
+      if (stageTimerRef.current !== null) {
+        window.clearTimeout(stageTimerRef.current);
+        stageTimerRef.current = null;
+      }
+      if (syncResult.status === 'error') {
+        setIsSubmitting(false);
+        setSubmitError(syncResult.message);
+        return;
+      }
+      onSubmitSuccess(record);
+      setIsSubmitting(false);
+      setShowSuccessView(true);
+      return;
+    }
+
     submitTimerRef.current = window.setTimeout(() => {
-      const passId =
-        submittedRecord &&
-        submittedRecord.fullName.trim().toLowerCase() ===
-          formData.fullName.trim().toLowerCase()
-          ? submittedRecord.passId
-          : generatePassId(formData.fullName);
-
-      const isAttending = formData.attendance === 'yes';
-      const activeGuestCount = isAttending ? parseGuestCount(formData.guestCount) : 0;
-      const normalizedGuestCount =
-        isAttending && activeGuestCount > 0 ? String(activeGuestCount) : '';
-      const normalizedGuestNames =
-        isAttending && activeGuestCount > 0
-          ? Array.from({ length: activeGuestCount }, (_, i) =>
-              (formData.guestNames[i] ?? '').trim()
-            ).filter(Boolean)
-          : [];
-      const normalizedDeclineReason = !isAttending ? formData.declineReason.trim() : '';
-
-      onSubmitSuccess({
-        ...formData,
-        fullName: formData.fullName.trim(),
-        guestCount: normalizedGuestCount,
-        guestNames: normalizedGuestNames,
-        declineReason: normalizedDeclineReason,
-        iconicTitle: formData.iconicTitle.trim(),
-        signatureQuote: formData.signatureQuote.trim(),
-        passId,
-        submittedAt: new Date().toISOString(),
-      });
+      onSubmitSuccess(record);
       setIsSubmitting(false);
       setShowSuccessView(true);
     }, 1050);
@@ -230,6 +277,9 @@ export function Page05Registration({
     const next = Math.max(0, Math.min(MAX_GUESTS, activeGuestCount + delta));
     setTouched((prev) => ({ ...prev, guestCount: true }));
     handleUpdate('guestCount', next === 0 ? '' : String(next));
+    if (delta > 0 && next > 0) {
+      scrollFormToBottom();
+    }
   };
 
   const handleGuestNameChange = (index: number, value: string) => {
@@ -240,7 +290,14 @@ export function Page05Registration({
     onChangeField('guestNames', nextNames);
   };
 
-  const quickTitles = ICONIC_TITLE_SUGGESTIONS.slice(0, 2);
+  const [quickTitles] = useState<string[]>(() => {
+    const pool = [...ICONIC_TITLE_SUGGESTIONS];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    return pool.slice(0, 2);
+  });
 
   return (
     <div className="printed-page page-surface-light flex flex-col p-6">
@@ -250,7 +307,7 @@ export function Page05Registration({
       <div className="relative z-10 mt-2.5 flex items-end justify-between gap-3 border-b border-[#081228]/15 pb-2">
         <div className="min-w-0">
           <p className="font-mono text-[9.5px] font-medium tracking-[0.22em] text-[#126BFF] uppercase">
-            Đăng ký RSVP · Ấn bản 2026
+            Đăng ký tham gia · Ấn bản 2026
           </p>
           <h2 className="mt-0.5 font-display text-[21px] font-black italic leading-[0.98] ink-headline uppercase">
             TÊN CỦA BẠN
@@ -286,9 +343,12 @@ export function Page05Registration({
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
               onPointerDown={stopFlipDrag}
-              className="flex flex-1 flex-col justify-between"
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
             >
-              <div className="my-auto space-y-4">
+              <div
+                onWheel={(e) => e.stopPropagation()}
+                className="min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-3 py-2 pr-0.5"
+              >
                 <div className="flex flex-col items-center text-center">
                   <div className="mb-3 flex h-14 w-14 items-center justify-center border border-[#126BFF]/35 bg-[#126BFF]/10">
                     <Check className="h-7 w-7 text-[#126BFF]" strokeWidth={2.5} />
@@ -382,7 +442,7 @@ export function Page05Registration({
                 </dl>
               </div>
 
-              <div className="flex gap-2.5 pt-2">
+              <div className="shrink-0 flex gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowSuccessView(false)}
@@ -412,10 +472,15 @@ export function Page05Registration({
               onSubmit={handleSubmit}
               onPointerDown={stopFlipDrag}
               noValidate
-              className="flex flex-1 flex-col justify-between"
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
             >
-              {/* Fixed-height grid slots keep zero layout shift even when all errors show */}
-              <div className="space-y-0.5">
+              {/* Scrollable form body keeps the submit button permanently visible */}
+              <div
+                ref={formBodyRef}
+                onWheel={(e) => e.stopPropagation()}
+                onPointerDown={stopFlipDrag}
+                className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-2 pr-0.5"
+              >
                 {/* Row 1: Full Name */}
                 <div>
                   <label
@@ -446,7 +511,7 @@ export function Page05Registration({
                       onFocus={() => setFocusedField('fullName')}
                       onBlur={() => handleBlur('fullName')}
                       onChange={(e) => handleUpdate('fullName', e.target.value)}
-                      placeholder="VD: Nguyễn Minh Anh"
+                      placeholder="VD: Nguyễn Văn A"
                       className={`h-[36px] w-full border bg-white/90 px-3 text-[12.5px] text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
                         errors.fullName
                           ? 'border-rose-600/75'
@@ -524,7 +589,94 @@ export function Page05Registration({
                   </p>
                 </div>
 
-                {/* Row 3: Attendance Cards */}
+                {/* Row 3: Optional Iconic Title */}
+                <div className="border-t border-[#081228]/12 pt-2">
+                  <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px]">
+                    <label
+                      htmlFor="icon-title"
+                      className={`font-semibold tracking-[0.15em] uppercase ${
+                        focusedField === 'iconicTitle' ? 'text-[#081228]' : 'text-[#3A4A66]'
+                      }`}
+                    >
+                      Danh hiệu Icon <span className="font-mono text-[8.5px] text-[#6B7A94]">Tự phong</span>
+                    </label>
+                    <div className="flex items-center gap-2 text-[9.5px]">
+                      {quickTitles.map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => handleUpdate('iconicTitle', t)}
+                          className="text-[#43536E] underline decoration-[#126BFF]/35 underline-offset-2 hover:text-[#126BFF] cursor-pointer"
+                        >
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="relative">
+                    <input
+                      id="icon-title"
+                      type="text"
+                      value={formData.iconicTitle}
+                      onFocus={() => setFocusedField('iconicTitle')}
+                      onBlur={() => handleBlur('iconicTitle')}
+                      onChange={(e) => handleUpdate('iconicTitle', e.target.value)}
+                      placeholder="VD: Kiến trúc sư đêm khuya"
+                      className={`h-[36px] w-full border bg-white/90 px-3 text-[12.5px] text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
+                        focusedField === 'iconicTitle'
+                          ? 'border-[#126BFF]'
+                          : 'border-[#081228]/16'
+                      }`}
+                    />
+                    <span
+                      className={`pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-center bg-[#126BFF] transition-transform duration-200 ${
+                        focusedField === 'iconicTitle' ? 'scale-x-100' : 'scale-x-0'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </div>
+                </div>
+
+                {/* Row 4: Optional Signature Quote */}
+                <div className="pt-1.5">
+                  <label
+                    htmlFor="icon-quote"
+                    className={`mb-0.5 flex items-center justify-between text-[10px] font-semibold tracking-[0.15em] uppercase ${
+                      focusedField === 'signatureQuote' ? 'text-[#081228]' : 'text-[#3A4A66]'
+                    }`}
+                  >
+                    <span>
+                      Một chút chia sẻ <span className="font-mono text-[8.5px] text-[#6B7A94]">Tùy chọn</span>
+                    </span>
+                    <span className="font-mono text-[9px] text-[#6B7A94] tabular-nums">
+                      {formData.signatureQuote.length}
+                    </span>
+                  </label>
+                  <div className="relative">
+                    <textarea
+                      id="icon-quote"
+                      rows={3}
+                      value={formData.signatureQuote}
+                      onFocus={() => setFocusedField('signatureQuote')}
+                      onBlur={() => handleBlur('signatureQuote')}
+                      onChange={(e) => handleUpdate('signatureQuote', e.target.value)}
+                      placeholder="Đôi dòng tâm sự về hành trình 2026..."
+                      className={`h-[46px] w-full resize-none border bg-white/90 px-3 py-1.5 text-[12px] leading-snug text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
+                        focusedField === 'signatureQuote'
+                          ? 'border-[#126BFF]'
+                          : 'border-[#081228]/16'
+                      }`}
+                    />
+                    <span
+                      className={`pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-center bg-[#126BFF] transition-transform duration-200 ${
+                        focusedField === 'signatureQuote' ? 'scale-x-100' : 'scale-x-0'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </div>
+                </div>
+
+                {/* Row 5: Attendance Cards */}
                 <fieldset className="border-t border-[#081228]/12 pt-2">
                   <legend className="mb-1 text-[10px] font-semibold tracking-[0.15em] text-[#3A4A66] uppercase">
                     Xác nhận tham dự <span className="text-[#126BFF]">*</span>
@@ -614,7 +766,7 @@ export function Page05Registration({
                   </p>
                 </fieldset>
 
-                {/* Row 4: Conditional fields based on attendance */}
+                {/* Row 6: Conditional fields based on attendance */}
                 <AnimatePresence initial={false} mode="wait">
                   {formData.attendance === 'yes' && (
                     <motion.div
@@ -703,11 +855,7 @@ export function Page05Registration({
                         )}
 
                         {isGuestCountValid && (
-                          <div
-                            onWheel={(e) => e.stopPropagation()}
-                            onPointerDown={stopFlipDrag}
-                            className="mt-1.5 max-h-[76px] overflow-y-auto pr-0.5"
-                          >
+                          <div className="mt-1.5">
                             <div
                               className={`grid gap-1.5 ${
                                 activeGuestCount === 1 ? 'grid-cols-1' : 'grid-cols-2'
@@ -827,98 +975,19 @@ export function Page05Registration({
                     </motion.div>
                   )}
                 </AnimatePresence>
-
-                {/* Row 5: Optional Iconic Title */}
-                <div className="border-t border-[#081228]/12 pt-2">
-                  <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px]">
-                    <label
-                      htmlFor="icon-title"
-                      className={`font-semibold tracking-[0.15em] uppercase ${
-                        focusedField === 'iconicTitle' ? 'text-[#081228]' : 'text-[#3A4A66]'
-                      }`}
-                    >
-                      Danh hiệu Icon <span className="font-mono text-[8.5px] text-[#6B7A94]">Tùy chọn</span>
-                    </label>
-                    <div className="flex items-center gap-2 text-[9.5px]">
-                      {quickTitles.map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          onClick={() => handleUpdate('iconicTitle', t)}
-                          className="text-[#43536E] underline decoration-[#126BFF]/35 underline-offset-2 hover:text-[#126BFF] cursor-pointer"
-                        >
-                          {t}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="relative">
-                    <input
-                      id="icon-title"
-                      type="text"
-                      value={formData.iconicTitle}
-                      onFocus={() => setFocusedField('iconicTitle')}
-                      onBlur={() => handleBlur('iconicTitle')}
-                      onChange={(e) => handleUpdate('iconicTitle', e.target.value)}
-                      placeholder="VD: Kiến trúc sư đêm khuya"
-                      className={`h-[36px] w-full border bg-white/90 px-3 text-[12.5px] text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
-                        focusedField === 'iconicTitle'
-                          ? 'border-[#126BFF]'
-                          : 'border-[#081228]/16'
-                      }`}
-                    />
-                    <span
-                      className={`pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-center bg-[#126BFF] transition-transform duration-200 ${
-                        focusedField === 'iconicTitle' ? 'scale-x-100' : 'scale-x-0'
-                      }`}
-                      aria-hidden="true"
-                    />
-                  </div>
-                </div>
-
-                {/* Row 6: Optional Signature Quote */}
-                <div className="pt-1.5">
-                  <label
-                    htmlFor="icon-quote"
-                    className={`mb-0.5 flex items-center justify-between text-[10px] font-semibold tracking-[0.15em] uppercase ${
-                      focusedField === 'signatureQuote' ? 'text-[#081228]' : 'text-[#3A4A66]'
-                    }`}
-                  >
-                    <span>
-                      Câu nói ấn tượng <span className="font-mono text-[8.5px] text-[#6B7A94]">Tùy chọn</span>
-                    </span>
-                    <span className="font-mono text-[9px] text-[#6B7A94] tabular-nums">
-                      {formData.signatureQuote.length} / 120
-                    </span>
-                  </label>
-                  <div className="relative">
-                    <textarea
-                      id="icon-quote"
-                      rows={2}
-                      maxLength={120}
-                      value={formData.signatureQuote}
-                      onFocus={() => setFocusedField('signatureQuote')}
-                      onBlur={() => handleBlur('signatureQuote')}
-                      onChange={(e) => handleUpdate('signatureQuote', e.target.value)}
-                      placeholder="Một câu ngắn tóm gọn hành trình 2026..."
-                      className={`h-[46px] w-full resize-none border bg-white/90 px-3 py-1.5 text-[12px] leading-snug text-[#081228] placeholder:text-[#7A889E] transition-all focus:bg-white focus:outline-none ${
-                        focusedField === 'signatureQuote'
-                          ? 'border-[#126BFF]'
-                          : 'border-[#081228]/16'
-                      }`}
-                    />
-                    <span
-                      className={`pointer-events-none absolute inset-x-0 bottom-0 h-[2px] origin-center bg-[#126BFF] transition-transform duration-200 ${
-                        focusedField === 'signatureQuote' ? 'scale-x-100' : 'scale-x-0'
-                      }`}
-                      aria-hidden="true"
-                    />
-                  </div>
-                </div>
               </div>
 
-              {/* Submit Button */}
-              <div className="border-t border-[#081228]/14 pt-2.5">
+              {/* Submit Button — pinned below scrollable form body */}
+              <div className="shrink-0 border-t border-[#081228]/14 pt-2.5">
+                {submitError && (
+                  <p
+                    role="alert"
+                    className="mb-2 flex items-center gap-1.5 border border-rose-600/35 bg-rose-50 px-2.5 py-1.5 text-[10.5px] font-medium text-rose-700"
+                  >
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{submitError}</span>
+                  </p>
+                )}
                 <button
                   type="submit"
                   disabled={isSubmitting}

@@ -32,19 +32,14 @@ export function Page02EditorsNote() {
             className="h-[208px] w-full"
           >
             <div className="absolute inset-x-0 top-3 flex items-center justify-between px-4 text-[9.5px] font-mono tracking-[0.18em] text-[#DCE8F6]/90 uppercase">
-              <span>Khung ảnh 01</span>
+              <span />
               <span>
                 {featureAsset.src ? '365 Ngày' : 'Chờ ảnh tập thể'}
               </span>
             </div>
-            <div className="absolute inset-x-0 bottom-3.5 px-4">
-              <p className="font-display text-[17px] font-extrabold italic tracking-[0.04em] text-[#F5F8FC] drop-shadow-[0_2px_10px_rgba(4,9,23,0.85)]">
-                Từ hành trình thời gian đến đích đến.
-              </p>
-            </div>
           </StageCrowdScene>
           <figcaption className="mt-1.5 flex items-center justify-between text-[10.5px] italic text-[#4D5D78]">
-            <span>{EDITORS_NOTE.figCaption}</span>
+            <span>Từ hành trình thời gian đến đích đến.</span>
             <PixelAccent tone="light" className="shrink-0" />
           </figcaption>
         </figure>

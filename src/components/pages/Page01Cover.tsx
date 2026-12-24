@@ -51,15 +51,6 @@ export function Page01Cover({ onOpenIssue }: Page01CoverProps) {
 
       {/* Kicker + Orbital Headline */}
       <div className="relative z-10 mt-3.5 pl-6">
-        <div className="mb-1 flex items-center gap-2">
-          <span className="flex h-5 w-5 items-center justify-center rounded-full border border-[#B4C6DE]/60 text-[#F2F5FA]">
-            <Send className="h-2.5 w-2.5 -rotate-12" />
-          </span>
-          <span className="text-[11px] font-semibold tracking-[0.06em] text-[#DCE6F4]">
-            Bộ sưu tập · YEP 2026
-          </span>
-        </div>
-
         <div className="relative pt-1 pb-1.5">
           <OrbitalSwoosh className="absolute -inset-x-3 -top-2 h-[122%] w-[108%]" />
           <p className="relative z-10 font-display text-[46px] font-black italic leading-[0.93] tracking-[0.01em] chrome-headline uppercase">

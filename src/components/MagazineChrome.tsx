@@ -3,21 +3,38 @@ import { useState } from 'react';
 import type { EditorialAssetSlot } from '../data/editorialAssets';
 import { EVENT_CONFIG } from '../data/eventContent';
 
+function getSafeHttpUrl(rawUrl?: string): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Vector barcode echoing the top-right barcode on the uploaded invitation.
+ * Optionally wraps in a clickable link when `url` is supplied.
  */
 export function Barcode({
   digits = EVENT_CONFIG.barcodeDigits,
   compact = false,
+  url,
   className = '',
 }: {
   digits?: string;
   compact?: boolean;
+  url?: string;
   className?: string;
 }) {
   const widths = [2, 1, 3, 1, 1, 2, 1, 3, 2, 1, 1, 2, 3, 1, 2, 1, 1, 3, 1, 2, 1, 2, 3, 1, 1, 2, 1, 2];
-  return (
-    <div className={`inline-flex flex-col items-end select-none ${className}`}>
+  const safeUrl = getSafeHttpUrl(url);
+  const inner = (
+    <>
       <div className={`flex items-stretch ${compact ? 'h-5 gap-[1.5px]' : 'h-7 gap-[1.5px]'}`}>
         {widths.map((w, idx) => (
           <span
@@ -35,12 +52,35 @@ export function Barcode({
         ))}
       </div>
       <span
-        className={`mt-1 font-mono tracking-[0.14em] text-[#B4C6DE]/80 tabular-nums ${
+        className={`mt-1 font-mono tracking-[0.14em] text-[#B4C6DE]/80 tabular-nums transition-colors ${
           compact ? 'text-[7px]' : 'text-[8px]'
-        }`}
+        } ${safeUrl ? 'group-hover:text-[#A8DCFF]' : ''}`}
       >
         {digits}
       </span>
+    </>
+  );
+
+  if (safeUrl) {
+    return (
+      <a
+        href={safeUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        title={`Mở ${safeUrl}`}
+        aria-label={`Mở ${safeUrl}`}
+        className={`group inline-flex flex-col items-end select-none cursor-pointer transition-opacity hover:opacity-100 ${className}`}
+      >
+        {inner}
+      </a>
+    );
+  }
+
+  return (
+    <div className={`inline-flex flex-col items-end select-none ${className}`}>
+      {inner}
     </div>
   );
 }

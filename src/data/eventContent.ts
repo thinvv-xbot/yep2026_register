@@ -16,6 +16,8 @@ export const EVENT_CONFIG = {
   dressCode: '[TRANG PHỤC]',
   contactEmail: 'events@xbot-magazine.com',
   contactSite: 'www.xbot-yep2026.com',
+  /** URL được mã hóa trong mã QR trên trang bìa (đổi link thật tại đây) */
+  barcodeUrl: 'https://www.xbot-yep2026.com',
   barcodeDigits: '100 10000 00101 000011',
 } as const;
 
@@ -24,7 +26,7 @@ export const EDITORS_NOTE = {
   subhead: '365 ngày, vô số thử thách, những ký ức khó quên.',
   paragraphs: [
     'Một năm qua là chuyến du hành vào những điều mới mẻ. Mười hai tháng bứt phá táo bạo và những đêm miệt mài đã đưa chúng ta về đích.',
-    'Ấn bản sưu tầm này tôn vinh những con người phía sau từng chiến thắng. Mỗi thành viên thắp sáng ý tưởng đều sở hữu một trang trong 2026.',
+    'Ấn bản sưu tầm này tôn vinh những con người phía sau từng chiến thắng. Mỗi thành viên thắp sáng ý tưởng đều xứng đáng sở hữu một trang trong 2026.',
   ],
   pullQuote: 'Mỗi dự án, mỗi cú chạy nước rút, mỗi chiến thắng lặng thầm đều viết nên trang nhất 2026.',
   signOff: 'Ban Biên Tập',

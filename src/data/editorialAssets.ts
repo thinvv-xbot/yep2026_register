@@ -69,7 +69,7 @@ export const EDITORIAL_ASSETS = {
     placeholderHint: 'Ảnh tập thể hoặc khoảnh khắc XBOT (16:9)',
     aspectRatio: '16:9',
     status: 'placeholder',
-    src: null,
+    src: '/src/assets/images/xbot_all.jpg',
     originalSource: null,
     alt: 'Khoảnh khắc tập thể XBOT cho trang Lời ngỏ YEP 2026',
     objectPosition: '50% 35%',
