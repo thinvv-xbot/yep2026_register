@@ -1,3 +1,9 @@
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
 import {
@@ -5,15 +11,14 @@ import {
   InteractiveMagazine,
   MOBILE_FLIP_DURATION_MS,
 } from './components/InteractiveMagazine';
+import { auth, googleProvider } from './lib/firebase';
+import { loadMyRegistration } from './services/registrations';
 import {
   TOTAL_PAGES,
   TOTAL_SPREADS,
   type RegistrationFormData,
   type SubmittedRegistration,
 } from './types/magazine';
-
-const STORAGE_FORM_KEY = 'xbot_yep2026_form_v1';
-const STORAGE_SUBMITTED_KEY = 'xbot_yep2026_submitted_v1';
 
 const EMPTY_FORM: RegistrationFormData = {
   fullName: '',
@@ -32,16 +37,6 @@ function pageToSpread(page: number): number {
   return 2;
 }
 
-function normalizeGuestNames(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.map((item) => (typeof item === 'string' ? item : ''));
-  }
-  if (typeof value === 'string' && value.trim()) {
-    return value.split(',').map((item) => item.trim());
-  }
-  return [];
-}
-
 export default function App() {
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 940 : true
@@ -50,66 +45,20 @@ export default function App() {
   const [mobilePage, setMobilePage] = useState(0);
   const [isFlipping, setIsFlipping] = useState(false);
 
+  // Firebase Auth & cloud RSVP state (single authoritative record per Google UID)
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [isLoadingRecord, setIsLoadingRecord] = useState(false);
+
   // Ref-based mutex prevents race conditions from rapid clicks, swipes, or held arrow keys
   const isFlippingRef = useRef(false);
   const flipTimerRef = useRef<number | null>(null);
 
-  const [formData, setFormData] = useState<RegistrationFormData>(() => {
-    try {
-      const saved = window.localStorage.getItem(STORAGE_FORM_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as Record<string, unknown>;
-        return {
-          fullName: typeof parsed.fullName === 'string' ? parsed.fullName : '',
-          department: typeof parsed.department === 'string' ? parsed.department : '',
-          attendance:
-            parsed.attendance === 'yes' || parsed.attendance === 'no'
-              ? parsed.attendance
-              : '',
-          guestCount: typeof parsed.guestCount === 'string' ? parsed.guestCount : '',
-          guestNames: normalizeGuestNames(parsed.guestNames),
-          declineReason:
-            typeof parsed.declineReason === 'string' ? parsed.declineReason : '',
-          iconicTitle: typeof parsed.iconicTitle === 'string' ? parsed.iconicTitle : '',
-          signatureQuote:
-            typeof parsed.signatureQuote === 'string' ? parsed.signatureQuote : '',
-        };
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-    return EMPTY_FORM;
-  });
-
+  const [formData, setFormData] = useState<RegistrationFormData>(EMPTY_FORM);
   const [submittedRecord, setSubmittedRecord] =
-    useState<SubmittedRegistration | null>(() => {
-      try {
-        const saved = window.localStorage.getItem(STORAGE_SUBMITTED_KEY);
-        if (saved) {
-          const parsed = JSON.parse(saved) as Record<string, unknown>;
-          return {
-            fullName: typeof parsed.fullName === 'string' ? parsed.fullName : '',
-            department: typeof parsed.department === 'string' ? parsed.department : '',
-            attendance:
-              parsed.attendance === 'yes' || parsed.attendance === 'no'
-                ? parsed.attendance
-                : '',
-            guestCount: typeof parsed.guestCount === 'string' ? parsed.guestCount : '',
-            guestNames: normalizeGuestNames(parsed.guestNames),
-            declineReason:
-              typeof parsed.declineReason === 'string' ? parsed.declineReason : '',
-            iconicTitle: typeof parsed.iconicTitle === 'string' ? parsed.iconicTitle : '',
-            signatureQuote:
-              typeof parsed.signatureQuote === 'string' ? parsed.signatureQuote : '',
-            passId: typeof parsed.passId === 'string' ? parsed.passId : '',
-            submittedAt: typeof parsed.submittedAt === 'string' ? parsed.submittedAt : '',
-          };
-        }
-      } catch {
-        // Ignore storage access errors
-      }
-      return null;
-    });
+    useState<SubmittedRegistration | null>(null);
 
   useEffect(() => {
     return () => {
@@ -130,25 +79,86 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_FORM_KEY, JSON.stringify(formData));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [formData]);
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      if (!active) return;
+      setUser(nextUser);
+      setAuthError(null);
 
-  useEffect(() => {
-    try {
-      if (submittedRecord) {
-        window.localStorage.setItem(
-          STORAGE_SUBMITTED_KEY,
-          JSON.stringify(submittedRecord)
-        );
+      if (!nextUser) {
+        setSubmittedRecord(null);
+        setFormData(EMPTY_FORM);
+        setIsLoadingRecord(false);
+        setAuthReady(true);
+        return;
       }
-    } catch {
-      // Ignore quota errors
+
+      setAuthReady(true);
+      setIsLoadingRecord(true);
+      try {
+        const existing = await loadMyRegistration(nextUser.uid);
+        if (!active) return;
+        if (existing) {
+          setSubmittedRecord(existing);
+          setFormData({
+            fullName: existing.fullName,
+            department: existing.department,
+            attendance: existing.attendance,
+            guestCount: existing.guestCount,
+            guestNames: existing.guestNames,
+            declineReason: existing.declineReason,
+            iconicTitle: existing.iconicTitle,
+            signatureQuote: existing.signatureQuote,
+          });
+        } else {
+          setSubmittedRecord(null);
+          setFormData({
+            ...EMPTY_FORM,
+            fullName: nextUser.displayName?.trim().slice(0, 100) ?? '',
+          });
+        }
+      } catch (err) {
+        if (!active) return;
+        console.error('Failed to load RSVP record:', err);
+        setAuthError('Không thể tải trạng thái đăng ký. Vui lòng thử lại.');
+      } finally {
+        if (active) setIsLoadingRecord(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const handleSignIn = useCallback(async () => {
+    if (isSigningIn) return;
+    setIsSigningIn(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAuthError('Bạn đã đóng cửa sổ đăng nhập Google.');
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('Trình duyệt đã chặn cửa sổ bật lên. Vui lòng cho phép popup để đăng nhập.');
+      } else {
+        setAuthError('Đăng nhập Google chưa thành công. Vui lòng thử lại.');
+      }
+    } finally {
+      setIsSigningIn(false);
     }
-  }, [submittedRecord]);
+  }, [isSigningIn]);
+
+  const handleSignOut = useCallback(async () => {
+    setAuthError(null);
+    await signOut(auth);
+  }, []);
 
   const lockFlip = useCallback(() => {
     isFlippingRef.current = true;
@@ -277,6 +287,13 @@ export default function App() {
           onChangeField={handleFieldChange}
           submittedRecord={submittedRecord}
           onSubmitSuccess={handleSubmitSuccess}
+          authReady={authReady}
+          user={user}
+          isSigningIn={isSigningIn}
+          isLoadingRecord={isLoadingRecord}
+          authError={authError}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
         />
       </main>
     </div>

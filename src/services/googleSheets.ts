@@ -46,6 +46,7 @@ export async function submitRegistrationToSheet(
       body: JSON.stringify({
         submittedAt: record.submittedAt,
         passId: record.passId,
+        email: record.email ?? '',
         fullName: record.fullName,
         department: record.department,
         attendance: record.attendance,

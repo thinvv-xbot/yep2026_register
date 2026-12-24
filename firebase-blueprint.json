@@ -1,0 +1,106 @@
+{
+  "entities": {
+    "Registration": {
+      "title": "Registration",
+      "description": "Single YEP 2026 RSVP registration locked to one authenticated Google account per document.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this registration (matches document ID).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email address.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Attendee full name.",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "department": {
+          "type": "string",
+          "description": "Attendee department.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "attendance": {
+          "type": "string",
+          "description": "Attendance choice: yes or no.",
+          "enum": ["yes", "no"]
+        },
+        "guestCount": {
+          "type": "integer",
+          "description": "Number of accompanying relatives (0 to 10; must be 0 when not attending)."
+        },
+        "guestNames": {
+          "type": "array",
+          "description": "Names of accompanying relatives (up to 10 entries; empty when not attending)."
+        },
+        "declineReason": {
+          "type": "string",
+          "description": "Reason when unable to attend (required when attendance is no).",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "iconicTitle": {
+          "type": "string",
+          "description": "Optional self-chosen iconic title.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "signatureQuote": {
+          "type": "string",
+          "description": "Optional short reflection quote for 2026.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "passId": {
+          "type": "string",
+          "description": "Immutable digital Icon Pass identifier.",
+          "minLength": 10,
+          "maxLength": 24,
+          "pattern": "^XBT-2026-[A-Z0-9]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the registration was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the registration was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "fullName",
+        "department",
+        "attendance",
+        "guestCount",
+        "guestNames",
+        "declineReason",
+        "iconicTitle",
+        "signatureQuote",
+        "passId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/registrations/{userId}": {
+      "schema": { "$ref": "#/entities/Registration" },
+      "description": "Private RSVP record keyed by Firebase Auth UID so each Google account can register only once."
+    }
+  }
+}

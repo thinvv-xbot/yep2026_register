@@ -14,6 +14,7 @@ export interface RegistrationFormData {
 export interface SubmittedRegistration extends RegistrationFormData {
   passId: string;
   submittedAt: string;
+  email?: string;
 }
 
 export type ValidationErrors = Partial<Record<keyof RegistrationFormData, string>>;

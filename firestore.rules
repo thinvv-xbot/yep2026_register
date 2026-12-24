@@ -1,0 +1,169 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Primitive helpers ----
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // ---- Entity validation blueprint ----
+    function isValidGuestNames(data) {
+      return data.guestNames is list
+        && data.guestNames.size() <= 10
+        && data.guestNames.size() <= data.guestCount
+        && (
+          data.guestNames.size() == 0
+          || (data.guestNames[0] is string && data.guestNames[0].size() <= 80)
+        );
+    }
+
+    function isValidAttendanceState(data) {
+      return (
+        data.attendance == 'yes'
+        && data.guestCount is int
+        && data.guestCount >= 0
+        && data.guestCount <= 10
+        && data.declineReason is string
+        && data.declineReason.size() == 0
+        && isValidGuestNames(data)
+      ) || (
+        data.attendance == 'no'
+        && data.guestCount is int
+        && data.guestCount == 0
+        && data.guestNames is list
+        && data.guestNames.size() == 0
+        && data.declineReason is string
+        && data.declineReason.size() >= 1
+        && data.declineReason.size() <= 160
+      );
+    }
+
+    function isValidRegistration(data, userId) {
+      return data.keys().hasAll([
+          'userId',
+          'email',
+          'fullName',
+          'department',
+          'attendance',
+          'guestCount',
+          'guestNames',
+          'declineReason',
+          'iconicTitle',
+          'signatureQuote',
+          'passId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'email',
+          'fullName',
+          'department',
+          'attendance',
+          'guestCount',
+          'guestNames',
+          'declineReason',
+          'iconicTitle',
+          'signatureQuote',
+          'passId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.email == request.auth.token.email
+        && data.fullName is string
+        && data.fullName.size() >= 2
+        && data.fullName.size() <= 100
+        && data.department is string
+        && data.department.size() >= 1
+        && data.department.size() <= 80
+        && data.attendance is string
+        && (data.attendance == 'yes' || data.attendance == 'no')
+        && data.iconicTitle is string
+        && data.iconicTitle.size() <= 80
+        && data.signatureQuote is string
+        && data.signatureQuote.size() <= 500
+        && data.passId is string
+        && data.passId.size() >= 10
+        && data.passId.size() <= 24
+        && data.passId.matches('^XBT-2026-[A-Z0-9]+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidAttendanceState(data);
+    }
+
+    // ---- Registrations collection (1 doc per authenticated Google UID) ----
+    match /registrations/{userId} {
+      // Strictly owner-only read; PII never exposed to other users or list scraping
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      // Single creation per UID, strictly validated against blueprint & server time
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidRegistration(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Action-based owner update with immutable identity, passId, and createdAt
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidRegistration(incoming(), userId)
+        && isOwner(userId)
+        && incoming().userId == existing().userId
+        && incoming().email == existing().email
+        && incoming().passId == existing().passId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName',
+          'department',
+          'attendance',
+          'guestCount',
+          'guestNames',
+          'declineReason',
+          'iconicTitle',
+          'signatureQuote',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+  }
+}

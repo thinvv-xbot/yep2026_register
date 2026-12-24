@@ -1,3 +1,4 @@
+import type { User } from 'firebase/auth';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -6,23 +7,26 @@ import {
   ChevronDown,
   Edit3,
   Loader2,
+  LogOut,
   Minus,
   Plus,
+  ShieldCheck,
   UserCheck,
   UserX,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { DEPARTMENTS, ICONIC_TITLE_SUGGESTIONS } from '../../data/eventContent';
+import {
+  isGoogleSheetsConfigured,
+  submitRegistrationToSheet,
+} from '../../services/googleSheets';
+import { MAX_GUESTS, saveMyRegistration } from '../../services/registrations';
 import type {
   RegistrationFormData,
   SubmittedRegistration,
   ValidationErrors,
 } from '../../types/magazine';
 import { PageFolioHeader } from '../MagazineChrome';
-import {
-  isGoogleSheetsConfigured,
-  submitRegistrationToSheet,
-} from '../../services/googleSheets';
 
 interface Page05RegistrationProps {
   formData: RegistrationFormData;
@@ -33,21 +37,39 @@ interface Page05RegistrationProps {
   submittedRecord: SubmittedRegistration | null;
   onSubmitSuccess: (record: SubmittedRegistration) => void;
   onViewPass: () => void;
+  authReady: boolean;
+  user: User | null;
+  isSigningIn: boolean;
+  isLoadingRecord: boolean;
+  authError: string | null;
+  onSignIn: () => void;
+  onSignOut: () => void;
 }
 
 type TouchedFields = Partial<Record<keyof RegistrationFormData, boolean>>;
 
-function generatePassId(name: string): string {
-  const clean = name.trim().toUpperCase().replace(/[^A-Z]/g, '');
-  const prefix = (clean.slice(0, 2) || 'IC').padEnd(2, 'X');
-  const hash = Array.from(name.trim()).reduce(
-    (acc, ch) => (acc * 31 + ch.charCodeAt(0)) % 9000,
-    1000
+function GoogleMark() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.27 14.29A7.2 7.2 0 0 1 4.9 12c0-.8.14-1.57.37-2.29V6.62H1.29A11.98 11.98 0 0 0 0 12c0 1.93.46 3.77 1.29 5.38l3.98-3.09z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+      />
+    </svg>
   );
-  return `XBT-2026-${prefix}${String(1000 + hash).slice(0, 4)}`;
 }
-
-const MAX_GUESTS = 10;
 
 function parseGuestCount(raw: string): number {
   const trimmed = raw.trim();
@@ -95,6 +117,13 @@ export function Page05Registration({
   submittedRecord,
   onSubmitSuccess,
   onViewPass,
+  authReady,
+  user,
+  isSigningIn,
+  isLoadingRecord,
+  authError,
+  onSignIn,
+  onSignOut,
 }: Page05RegistrationProps) {
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [touched, setTouched] = useState<TouchedFields>({});
@@ -108,10 +137,24 @@ export function Page05Registration({
     null
   );
   const [focusedGuestIndex, setFocusedGuestIndex] = useState<number | null>(null);
-  const submitTimerRef = useRef<number | null>(null);
   const stageTimerRef = useRef<number | null>(null);
   const formBodyRef = useRef<HTMLDivElement | null>(null);
   const scrollTimerRef = useRef<number | null>(null);
+
+  const prevRecordPassIdRef = useRef<string | null>(submittedRecord?.passId ?? null);
+
+  useEffect(() => {
+    const nextPassId = submittedRecord?.passId ?? null;
+    if (nextPassId && nextPassId !== prevRecordPassIdRef.current) {
+      setShowSuccessView(true);
+    } else if (!nextPassId) {
+      setShowSuccessView(false);
+      setErrors({});
+      setTouched({});
+      setSubmitError(null);
+    }
+    prevRecordPassIdRef.current = nextPassId;
+  }, [submittedRecord]);
 
   const scrollFormToBottom = () => {
     if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
@@ -126,7 +169,6 @@ export function Page05Registration({
 
   useEffect(() => {
     return () => {
-      if (submitTimerRef.current !== null) window.clearTimeout(submitTimerRef.current);
       if (stageTimerRef.current !== null) window.clearTimeout(stageTimerRef.current);
       if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
     };
@@ -181,7 +223,7 @@ export function Page05Registration({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || !user) return;
     setSubmitError(null);
 
     const fieldsToValidate: (keyof RegistrationFormData)[] = [
@@ -209,65 +251,39 @@ export function Page05Registration({
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
-    const passId =
-      submittedRecord &&
-      submittedRecord.fullName.trim().toLowerCase() ===
-        formData.fullName.trim().toLowerCase()
-        ? submittedRecord.passId
-        : generatePassId(formData.fullName);
-
-    const isAttending = formData.attendance === 'yes';
-    const activeGuestCount = isAttending ? parseGuestCount(formData.guestCount) : 0;
-    const normalizedGuestCount =
-      isAttending && activeGuestCount > 0 ? String(activeGuestCount) : '';
-    const normalizedGuestNames =
-      isAttending && activeGuestCount > 0
-        ? Array.from({ length: activeGuestCount }, (_, i) =>
-            (formData.guestNames[i] ?? '').trim()
-          ).filter(Boolean)
-        : [];
-    const normalizedDeclineReason = !isAttending ? formData.declineReason.trim() : '';
-
-    const record: SubmittedRegistration = {
-      ...formData,
-      fullName: formData.fullName.trim(),
-      guestCount: normalizedGuestCount,
-      guestNames: normalizedGuestNames,
-      declineReason: normalizedDeclineReason,
-      iconicTitle: formData.iconicTitle.trim(),
-      signatureQuote: formData.signatureQuote.trim(),
-      passId,
-      submittedAt: new Date().toISOString(),
-    };
-
     setIsSubmitting(true);
     setSubmitStage('reserving');
 
     if (stageTimerRef.current !== null) window.clearTimeout(stageTimerRef.current);
     stageTimerRef.current = window.setTimeout(() => setSubmitStage('issuing'), 520);
 
-    if (isGoogleSheetsConfigured()) {
-      const syncResult = await submitRegistrationToSheet(record);
+    try {
+      const saved = await saveMyRegistration({
+        user,
+        formData,
+        existingRecord: submittedRecord,
+      });
+
+      if (isGoogleSheetsConfigured()) {
+        // Best-effort mirror copy to Google Sheets; Firestore remains the source of truth.
+        void submitRegistrationToSheet(saved);
+      }
+
+      onSubmitSuccess(saved);
+      setShowSuccessView(true);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.includes('Quota exceeded')
+          ? 'Hệ thống tạm vượt hạn mức lưu trữ hôm nay. Vui lòng thử lại ngày mai.'
+          : 'Không thể lưu đăng ký lên hệ thống. Vui lòng thử lại.';
+      setSubmitError(msg);
+    } finally {
       if (stageTimerRef.current !== null) {
         window.clearTimeout(stageTimerRef.current);
         stageTimerRef.current = null;
       }
-      if (syncResult.status === 'error') {
-        setIsSubmitting(false);
-        setSubmitError(syncResult.message);
-        return;
-      }
-      onSubmitSuccess(record);
       setIsSubmitting(false);
-      setShowSuccessView(true);
-      return;
     }
-
-    submitTimerRef.current = window.setTimeout(() => {
-      onSubmitSuccess(record);
-      setIsSubmitting(false);
-      setShowSuccessView(true);
-    }, 1050);
   };
 
   const activeGuestCount = parseGuestCount(formData.guestCount);
@@ -316,7 +332,7 @@ export function Page05Registration({
           </h2>
         </div>
 
-        {!showSuccessView && (
+        {authReady && user && !isLoadingRecord && !showSuccessView && (
           <div className="shrink-0 text-right">
             <span className="block font-mono text-[9.5px] tracking-[0.1em] text-[#43536E] tabular-nums">
               {requiredCompleted} / {requiredTotal} hoàn tất
@@ -333,9 +349,103 @@ export function Page05Registration({
         )}
       </div>
 
+      {/* Verified Google account bar (only when signed in) */}
+      {authReady && user && (
+        <div
+          onPointerDown={stopFlipDrag}
+          className="relative z-10 mt-2 flex items-center justify-between gap-2 border-b border-[#081228]/12 bg-white/60 px-2.5 py-1.5 text-[10.5px]"
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#126BFF]" />
+            <span className="truncate font-mono text-[10px] text-[#16223A]">
+              {user.email}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="flex shrink-0 items-center gap-1 text-[10px] font-medium text-[#43536E] hover:text-[#126BFF] whitespace-nowrap cursor-pointer"
+          >
+            <LogOut className="h-3 w-3" />
+            <span>Đổi tài khoản</span>
+          </button>
+        </div>
+      )}
+
       <div className="relative z-10 flex min-h-0 flex-1 flex-col pt-2.5">
         <AnimatePresence mode="wait" initial={false}>
-          {showSuccessView && submittedRecord ? (
+          {!authReady || isLoadingRecord ? (
+            <motion.div
+              key="auth-loading"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="flex flex-1 flex-col items-center justify-center gap-2.5 text-center"
+            >
+              <Loader2 className="h-6 w-6 animate-spin text-[#126BFF]" />
+              <p className="font-mono text-[10px] tracking-[0.18em] text-[#43536E] uppercase">
+                {!authReady ? 'Đang kết nối...' : 'Đang kiểm tra trạng thái đăng ký...'}
+              </p>
+            </motion.div>
+          ) : !user ? (
+            <motion.div
+              key="google-signin-gate"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+              onPointerDown={stopFlipDrag}
+              className="flex flex-1 flex-col items-center justify-center px-3 text-center"
+            >
+              <div className="mb-4 flex h-14 w-14 items-center justify-center border border-[#126BFF]/35 bg-[#126BFF]/8">
+                <ShieldCheck className="h-7 w-7 text-[#126BFF]" strokeWidth={2} />
+              </div>
+              <p className="font-mono text-[9.5px] font-medium tracking-[0.22em] text-[#126BFF] uppercase">
+                Xác thực thành viên
+              </p>
+              <h3 className="mt-1.5 font-display text-[22px] font-black italic leading-[1.06] text-[#081228]">
+                Mỗi tài khoản,
+                <br />
+                một suất đăng ký riêng.
+              </h3>
+              <p className="mt-2.5 max-w-[300px] text-[12px] leading-relaxed text-[#3E4E68]">
+                Đăng nhập Google 1 chạm để điền nhanh thông tin, chống trùng lượt đăng ký và xem lại Thẻ Icon trên mọi thiết bị.
+              </p>
+
+              <button
+                type="button"
+                disabled={isSigningIn}
+                onClick={onSignIn}
+                className="mt-6 flex h-11 w-full max-w-[290px] items-center justify-center gap-2.5 border border-[#081228]/20 bg-white px-4 text-[13px] font-semibold text-[#081228] shadow-[0_8px_20px_-10px_rgba(8,18,40,0.28)] transition-all hover:-translate-y-0.5 hover:border-[#126BFF] hover:shadow-[0_10px_24px_-10px_rgba(18,107,255,0.35)] disabled:translate-y-0 disabled:cursor-wait disabled:opacity-75 cursor-pointer"
+              >
+                {isSigningIn ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin text-[#126BFF]" />
+                    <span>Đang mở đăng nhập Google...</span>
+                  </>
+                ) : (
+                  <>
+                    <GoogleMark />
+                    <span>Tiếp tục với Google</span>
+                  </>
+                )}
+              </button>
+
+              {authError && (
+                <p
+                  role="alert"
+                  className="mt-3 flex max-w-[300px] items-center justify-center gap-1.5 text-[11px] font-medium text-rose-700"
+                >
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{authError}</span>
+                </p>
+              )}
+
+              <p className="mt-4 font-mono text-[9px] tracking-[0.14em] text-[#6B7A94] uppercase">
+                Chỉ dùng email để xác thực RSVP
+              </p>
+            </motion.div>
+          ) : showSuccessView && submittedRecord ? (
             <motion.div
               key="vip-success"
               initial={{ opacity: 0, y: 10 }}
@@ -431,6 +541,16 @@ export function Page05Registration({
                       </dd>
                     </div>
                   )}
+                  {submittedRecord.email && (
+                    <div className="flex items-center justify-between gap-3 py-2.5">
+                      <dt className="shrink-0 font-mono text-[10px] tracking-[0.16em] text-[#4D5D78] uppercase">
+                        Email
+                      </dt>
+                      <dd className="truncate font-mono text-[10.5px] text-[#16223A]">
+                        {submittedRecord.email}
+                      </dd>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-3 py-2.5">
                     <dt className="font-mono text-[10px] tracking-[0.16em] text-[#4D5D78] uppercase">
                       Mã thẻ
@@ -507,6 +627,7 @@ export function Page05Registration({
                       id="icon-fullname"
                       type="text"
                       autoComplete="name"
+                      maxLength={100}
                       value={formData.fullName}
                       onFocus={() => setFocusedField('fullName')}
                       onBlur={() => handleBlur('fullName')}
@@ -617,6 +738,7 @@ export function Page05Registration({
                     <input
                       id="icon-title"
                       type="text"
+                      maxLength={80}
                       value={formData.iconicTitle}
                       onFocus={() => setFocusedField('iconicTitle')}
                       onBlur={() => handleBlur('iconicTitle')}
@@ -656,6 +778,7 @@ export function Page05Registration({
                     <textarea
                       id="icon-quote"
                       rows={3}
+                      maxLength={500}
                       value={formData.signatureQuote}
                       onFocus={() => setFocusedField('signatureQuote')}
                       onBlur={() => handleBlur('signatureQuote')}
@@ -880,6 +1003,7 @@ export function Page05Registration({
                                     <input
                                       id={inputId}
                                       type="text"
+                                      maxLength={80}
                                       value={formData.guestNames[idx] ?? ''}
                                       onFocus={() => setFocusedGuestIndex(idx)}
                                       onBlur={() =>

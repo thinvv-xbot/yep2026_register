@@ -1,3 +1,4 @@
+import type { User } from 'firebase/auth';
 import { motion } from 'framer-motion';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -39,6 +40,13 @@ interface InteractiveMagazineProps {
   ) => void;
   submittedRecord: SubmittedRegistration | null;
   onSubmitSuccess: (record: SubmittedRegistration) => void;
+  authReady: boolean;
+  user: User | null;
+  isSigningIn: boolean;
+  isLoadingRecord: boolean;
+  authError: string | null;
+  onSignIn: () => void;
+  onSignOut: () => void;
 }
 
 interface ActiveFlipState {
@@ -61,6 +69,13 @@ export function InteractiveMagazine({
   onChangeField,
   submittedRecord,
   onSubmitSuccess,
+  authReady,
+  user,
+  isSigningIn,
+  isLoadingRecord,
+  authError,
+  onSignIn,
+  onSignOut,
 }: InteractiveMagazineProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const desktopWrapperRef = useRef<HTMLDivElement | null>(null);
@@ -256,6 +271,13 @@ export function InteractiveMagazine({
       submittedRecord={submittedRecord}
       onSubmitSuccess={onSubmitSuccess}
       onViewPass={() => onGoToPage(3)}
+      authReady={authReady}
+      user={user}
+      isSigningIn={isSigningIn}
+      isLoadingRecord={isLoadingRecord}
+      authError={authError}
+      onSignIn={onSignIn}
+      onSignOut={onSignOut}
     />,
     <Page06BackCover
       key="p4"
