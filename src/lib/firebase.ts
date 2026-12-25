@@ -1,11 +1,44 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+
+const firebaseConfig = {
+  apiKey: (import.meta.env.VITE_FIREBASE_API_KEY ?? '').trim(),
+  authDomain: (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ?? '').trim(),
+  projectId: (import.meta.env.VITE_FIREBASE_PROJECT_ID ?? '').trim(),
+  storageBucket: (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ?? '').trim() || undefined,
+  messagingSenderId:
+    (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID ?? '').trim() || undefined,
+  appId: (import.meta.env.VITE_FIREBASE_APP_ID ?? '').trim(),
+  measurementId: (import.meta.env.VITE_FIREBASE_MEASUREMENT_ID ?? '').trim() || undefined,
+};
+
+const requiredEnvMap: Record<string, string> = {
+  VITE_FIREBASE_API_KEY: firebaseConfig.apiKey,
+  VITE_FIREBASE_AUTH_DOMAIN: firebaseConfig.authDomain,
+  VITE_FIREBASE_PROJECT_ID: firebaseConfig.projectId,
+  VITE_FIREBASE_APP_ID: firebaseConfig.appId,
+};
+
+const missingKeys = Object.entries(requiredEnvMap)
+  .filter(([, value]) => !value)
+  .map(([key]) => key);
+
+if (missingKeys.length > 0) {
+  throw new Error(
+    `Missing required Firebase environment variables: ${missingKeys.join(', ')}`
+  );
+}
+
+const firestoreDatabaseId = (
+  import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ?? ''
+).trim();
 
 const app = initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = firestoreDatabaseId
+  ? getFirestore(app, firestoreDatabaseId)
+  : getFirestore(app);
 export const auth = getAuth(app);
 
 export const googleProvider = new GoogleAuthProvider();

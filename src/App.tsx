@@ -143,12 +143,23 @@ export default function App() {
         err && typeof err === 'object' && 'code' in err
           ? String((err as { code?: unknown }).code)
           : '';
+      console.error('Google Sign-In error:', code, err);
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setAuthError('Bạn đã đóng cửa sổ đăng nhập Google.');
       } else if (code === 'auth/popup-blocked') {
         setAuthError('Trình duyệt đã chặn cửa sổ bật lên. Vui lòng cho phép popup để đăng nhập.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `Tên miền "${window.location.hostname}" chưa được cấp phép trong Firebase Authentication (Authorized domains).`
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('Lỗi kết nối mạng khi đăng nhập Google. Vui lòng thử lại.');
       } else {
-        setAuthError('Đăng nhập Google chưa thành công. Vui lòng thử lại.');
+        setAuthError(
+          code
+            ? `Đăng nhập Google chưa thành công (${code}). Vui lòng thử lại.`
+            : 'Đăng nhập Google chưa thành công. Vui lòng thử lại.'
+        );
       }
     } finally {
       setIsSigningIn(false);
