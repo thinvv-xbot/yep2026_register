@@ -37,6 +37,12 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
+    // Verified bootstrapped admin allowlist
+    function isAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'thinvv.xbot@gmail.com';
+    }
+
     // ---- Entity validation blueprint ----
     function isValidPhotoDataUrl(val) {
       return val is string
@@ -119,12 +125,12 @@ service cloud.firestore {
           'updatedAt'
         ])
         && data.userId is string
-        && data.userId == request.auth.uid
         && data.userId == userId
+        && (data.userId == request.auth.uid || isAdmin())
         && data.email is string
         && data.email.size() >= 3
         && data.email.size() <= 200
-        && data.email == request.auth.token.email
+        && (data.email == request.auth.token.email || isAdmin())
         && data.fullName is string
         && data.fullName.size() >= 2
         && data.fullName.size() <= 100
@@ -149,22 +155,24 @@ service cloud.firestore {
 
     // ---- Registrations collection (1 doc per authenticated Google UID) ----
     match /registrations/{userId} {
-      // Strictly owner-only read; PII never exposed to other users or list scraping
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if false;
+      // Owner can read own document; verified admin can read and list all registrations
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
 
       // Single creation per UID, strictly validated against blueprint & server time
       allow create: if isVerifiedUser()
         && isValidId(userId)
         && isValidRegistration(incoming(), userId)
+        && incoming().userId == request.auth.uid
+        && incoming().email == request.auth.token.email
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      // Action-based owner update with immutable identity, passId, and createdAt
+      // Owner or verified admin update with immutable identity, passId, and createdAt
       allow update: if isVerifiedUser()
         && isValidId(userId)
         && isValidRegistration(incoming(), userId)
-        && isOwner(userId)
+        && (isOwner(userId) || isAdmin())
         && incoming().userId == existing().userId
         && incoming().email == existing().email
         && incoming().passId == existing().passId
@@ -183,7 +191,8 @@ service cloud.firestore {
           'updatedAt'
         ]);
 
-      allow delete: if false;
+      // Only verified admin can delete registration documents
+      allow delete: if isValidId(userId) && isAdmin();
     }
   }
 }
