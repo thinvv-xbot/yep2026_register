@@ -8,6 +8,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { isValidPhotoDataUrlClient } from '../utils/imageCompression';
 import type {
   AttendanceOption,
   RegistrationFormData,
@@ -24,6 +25,7 @@ const LIMITS = {
   declineReason: 160,
   iconicTitle: 80,
   signatureQuote: 500,
+  photoDataUrl: 160_000,
 } as const;
 
 interface RegistrationDocument {
@@ -37,6 +39,7 @@ interface RegistrationDocument {
   declineReason: string;
   iconicTitle: string;
   signatureQuote: string;
+  photoDataUrl?: string;
   passId: string;
   createdAt?: Timestamp | string;
   updatedAt?: Timestamp | string;
@@ -92,6 +95,11 @@ function mapDocToSubmitted(data: RegistrationDocument): SubmittedRegistration {
     iconicTitle: typeof data.iconicTitle === 'string' ? data.iconicTitle : '',
     signatureQuote:
       typeof data.signatureQuote === 'string' ? data.signatureQuote : '',
+    photoDataUrl:
+      typeof data.photoDataUrl === 'string' &&
+      isValidPhotoDataUrlClient(data.photoDataUrl)
+        ? data.photoDataUrl
+        : '',
     passId: typeof data.passId === 'string' ? data.passId : '',
     email: typeof data.email === 'string' ? data.email : undefined,
     submittedAt: formatTimestamp(data.updatedAt ?? data.createdAt),
@@ -124,6 +132,12 @@ export function sanitizeRegistrationPayload(formData: RegistrationFormData) {
       ).filter(Boolean)
     : [];
 
+  const rawPhoto = (formData.photoDataUrl ?? '').trim();
+  const photoDataUrl =
+    rawPhoto && rawPhoto.length <= LIMITS.photoDataUrl && isValidPhotoDataUrlClient(rawPhoto)
+      ? rawPhoto
+      : '';
+
   return {
     fullName: formData.fullName.trim().slice(0, LIMITS.fullName),
     department: formData.department.trim().slice(0, LIMITS.department),
@@ -137,6 +151,7 @@ export function sanitizeRegistrationPayload(formData: RegistrationFormData) {
     signatureQuote: formData.signatureQuote
       .trim()
       .slice(0, LIMITS.signatureQuote),
+    photoDataUrl,
   };
 }
 

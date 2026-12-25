@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowRight,
+  Camera,
   Check,
   ChevronDown,
   Edit3,
@@ -11,6 +12,8 @@ import {
   Minus,
   Plus,
   ShieldCheck,
+  Trash2,
+  Upload,
   UserCheck,
   UserX,
 } from 'lucide-react';
@@ -21,6 +24,7 @@ import {
   submitRegistrationToSheet,
 } from '../../services/googleSheets';
 import { MAX_GUESTS, saveMyRegistration } from '../../services/registrations';
+import { compressPhotoForFirestore } from '../../utils/imageCompression';
 import type {
   RegistrationFormData,
   SubmittedRegistration,
@@ -137,6 +141,9 @@ export function Page05Registration({
     null
   );
   const [focusedGuestIndex, setFocusedGuestIndex] = useState<number | null>(null);
+  const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
+  const [photoSizeKb, setPhotoSizeKb] = useState<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const stageTimerRef = useRef<number | null>(null);
   const formBodyRef = useRef<HTMLDivElement | null>(null);
   const scrollTimerRef = useRef<number | null>(null);
@@ -152,6 +159,7 @@ export function Page05Registration({
       setErrors({});
       setTouched({});
       setSubmitError(null);
+      setPhotoSizeKb(null);
     }
     prevRecordPassIdRef.current = nextPassId;
   }, [submittedRecord]);
@@ -223,7 +231,7 @@ export function Page05Registration({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting || !user) return;
+    if (isSubmitting || isCompressingPhoto || !user) return;
     setSubmitError(null);
 
     const fieldsToValidate: (keyof RegistrationFormData)[] = [
@@ -305,6 +313,47 @@ export function Page05Registration({
     );
     onChangeField('guestNames', nextNames);
   };
+
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setErrors((prev) => ({ ...prev, photoDataUrl: undefined }));
+    setIsCompressingPhoto(true);
+    try {
+      const { dataUrl, approxBytes } = await compressPhotoForFirestore(file);
+      handleUpdate('photoDataUrl', dataUrl);
+      setPhotoSizeKb(Math.max(1, Math.round(approxBytes / 1024)));
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Không thể xử lý ảnh. Vui lòng thử ảnh khác.';
+      setErrors((prev) => ({ ...prev, photoDataUrl: msg }));
+    } finally {
+      setIsCompressingPhoto(false);
+    }
+  };
+
+  const handleRemovePhoto = () => {
+    handleUpdate('photoDataUrl', '');
+    setPhotoSizeKb(null);
+    setErrors((prev) => ({ ...prev, photoDataUrl: undefined }));
+  };
+
+  const estimatedPhotoKb =
+    photoSizeKb ??
+    (formData.photoDataUrl
+      ? Math.max(
+          1,
+          Math.round(
+            ((formData.photoDataUrl.length -
+              (formData.photoDataUrl.indexOf(',') + 1)) *
+              3) /
+              4 /
+              1024
+          )
+        )
+      : null);
 
   const [quickTitles] = useState<string[]>(() => {
     const pool = [...ICONIC_TITLE_SUGGESTIONS];
@@ -460,9 +509,19 @@ export function Page05Registration({
                 className="min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-3 py-2 pr-0.5"
               >
                 <div className="flex flex-col items-center text-center">
-                  <div className="mb-3 flex h-14 w-14 items-center justify-center border border-[#126BFF]/35 bg-[#126BFF]/10">
-                    <Check className="h-7 w-7 text-[#126BFF]" strokeWidth={2.5} />
-                  </div>
+                  {submittedRecord.photoDataUrl ? (
+                    <div className="mb-3 h-16 w-16 overflow-hidden border border-[#126BFF]/40 bg-white shadow-[0_6px_16px_-8px_rgba(18,107,255,0.4)]">
+                      <img
+                        src={submittedRecord.photoDataUrl}
+                        alt={`Ảnh chân dung ${submittedRecord.fullName}`}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <div className="mb-3 flex h-14 w-14 items-center justify-center border border-[#126BFF]/35 bg-[#126BFF]/10">
+                      <Check className="h-7 w-7 text-[#126BFF]" strokeWidth={2.5} />
+                    </div>
+                  )}
                   <p className="font-mono text-[10px] font-medium tracking-[0.22em] text-[#126BFF] uppercase">
                     Đã xác nhận đăng ký
                   </p>
@@ -708,6 +767,89 @@ export function Page05Registration({
                       </>
                     )}
                   </p>
+                </div>
+
+                {/* Row 2.5: Optional Portrait Upload for Invitation Card */}
+                <div className="border-t border-[#081228]/12 pt-2">
+                  <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
+                    <label
+                      htmlFor="icon-photo-upload"
+                      className="font-semibold tracking-[0.15em] text-[#3A4A66] uppercase"
+                    >
+                      Ảnh chân dung{' '}
+                      <span className="font-mono text-[8.5px] text-[#6B7A94]">Tùy chọn</span>
+                    </label>
+                    {formData.photoDataUrl && estimatedPhotoKb !== null && (
+                      <span className="font-mono text-[8.5px] text-[#126BFF] tabular-nums">
+                        Đã tối ưu · ~{estimatedPhotoKb} KB
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2.5 border border-[#081228]/16 bg-white/85 p-2">
+                    <div className="relative flex h-[52px] w-[52px] shrink-0 items-center justify-center overflow-hidden border border-[#081228]/15 bg-[#F4F3EF]">
+                      {isCompressingPhoto ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-[#126BFF]" />
+                      ) : formData.photoDataUrl ? (
+                        <img
+                          src={formData.photoDataUrl}
+                          alt="Xem trước ảnh chân dung"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <Camera className="h-4 w-4 text-[#6B7A94]" />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <input
+                        ref={fileInputRef}
+                        id="icon-photo-upload"
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={handlePhotoSelect}
+                        className="sr-only"
+                      />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isCompressingPhoto}
+                          onClick={() => fileInputRef.current?.click()}
+                          className="flex h-[28px] items-center gap-1.5 border border-[#081228]/20 bg-white px-2.5 text-[11px] font-medium text-[#081228] transition-colors hover:border-[#126BFF] hover:text-[#126BFF] disabled:cursor-wait disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                        >
+                          <Upload className="h-3 w-3 shrink-0" />
+                          <span>
+                            {isCompressingPhoto
+                              ? 'Đang nén ảnh...'
+                              : formData.photoDataUrl
+                              ? 'Đổi ảnh'
+                              : 'Tải ảnh lên'}
+                          </span>
+                        </button>
+                        {formData.photoDataUrl && !isCompressingPhoto && (
+                          <button
+                            type="button"
+                            onClick={handleRemovePhoto}
+                            aria-label="Xóa ảnh đã chọn"
+                            className="flex h-[28px] items-center gap-1 border border-[#081228]/14 bg-white px-2 text-[10.5px] text-[#4D5D78] transition-colors hover:border-rose-500/50 hover:text-rose-700 whitespace-nowrap cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3 shrink-0" />
+                            <span>Xóa</span>
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[9.5px] leading-tight text-[#6B7A94]">
+                        JPG / PNG / WebP · Tự động nén để in lên thiệp mời
+                      </p>
+                    </div>
+                  </div>
+
+                  {errors.photoDataUrl && (
+                    <p className="mt-0.5 flex items-center gap-1 text-[9.5px] font-medium text-rose-700">
+                      <AlertCircle className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{errors.photoDataUrl}</span>
+                    </p>
+                  )}
                 </div>
 
                 {/* Row 3: Optional Iconic Title */}
@@ -1114,7 +1256,7 @@ export function Page05Registration({
                 )}
                 <button
                   type="submit"
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isCompressingPhoto}
                   className="group flex h-10 w-full items-center justify-center gap-2 bg-[#126BFF] px-4 font-display text-xs font-extrabold italic tracking-[0.12em] text-white uppercase shadow-[0_8px_20px_-8px_rgba(18,107,255,0.55)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#0D59DB] disabled:translate-y-0 disabled:cursor-wait disabled:opacity-85 cursor-pointer"
                 >
                   {isSubmitting ? (

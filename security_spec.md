@@ -11,6 +11,7 @@
   - When `attendance == 'yes'`: `guestCount` is an integer in `0..10`, `guestNames.size() <= guestCount`, `declineReason == ''`.
   - When `attendance == 'no'`: `guestCount == 0`, `guestNames.size() == 0`, `declineReason.size() >= 1 && declineReason.size() <= 160`.
 - Strict key allowlist blocks any shadow/ghost fields on both `create` and `update`.
+- `photoDataUrl` is optional (empty string `''` when omitted) and when present must be a valid `data:image/(jpeg|webp|png);base64,` URI capped at `160000` characters to stay well within Firestore's 1 MiB document limit.
 
 ## 2. The "Dirty Dozen" Attack Payloads
 1. **Unauthenticated Create**: Create `/registrations/abc` with `auth = null`. → `PERMISSION_DENIED`.
@@ -25,3 +26,5 @@
 10. **Fake Client Timestamp**: Create/update passes a backdated client timestamp instead of `request.time`. → `PERMISSION_DENIED`.
 11. **Guest Overflow / Type Poisoning**: `guestCount: 99`, `guestNames` size > 10, or `guestNames[0]` is a number. → `PERMISSION_DENIED`.
 12. **State Inconsistency**: `attendance: "no"` with `declineReason: ""` or `guestCount: 2`. → `PERMISSION_DENIED`.
+13. **Photo Data URI Poisoning / Oversize**: `photoDataUrl: "javascript:alert(1)"`, `data:image/svg+xml;base64,...`, or a 500 KB string > `160000` chars. → `PERMISSION_DENIED`.
+

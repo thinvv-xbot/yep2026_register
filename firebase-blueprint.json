@@ -62,6 +62,12 @@
           "minLength": 0,
           "maxLength": 500
         },
+        "photoDataUrl": {
+          "type": "string",
+          "description": "Optional compressed portrait image stored as a base64 data URL (JPEG/WebP/PNG, max 160000 chars).",
+          "minLength": 0,
+          "maxLength": 160000
+        },
         "passId": {
           "type": "string",
           "description": "Immutable digital Icon Pass identifier.",
@@ -91,6 +97,7 @@
         "declineReason",
         "iconicTitle",
         "signatureQuote",
+        "photoDataUrl",
         "passId",
         "createdAt",
         "updatedAt"

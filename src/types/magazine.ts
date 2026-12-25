@@ -9,6 +9,7 @@ export interface RegistrationFormData {
   declineReason: string;
   iconicTitle: string;
   signatureQuote: string;
+  photoDataUrl: string;
 }
 
 export interface SubmittedRegistration extends RegistrationFormData {

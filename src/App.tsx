@@ -29,6 +29,7 @@ const EMPTY_FORM: RegistrationFormData = {
   declineReason: '',
   iconicTitle: '',
   signatureQuote: '',
+  photoDataUrl: '',
 };
 
 function pageToSpread(page: number): number {
@@ -109,6 +110,7 @@ export default function App() {
             declineReason: existing.declineReason,
             iconicTitle: existing.iconicTitle,
             signatureQuote: existing.signatureQuote,
+            photoDataUrl: existing.photoDataUrl,
           });
         } else {
           setSubmittedRecord(null);

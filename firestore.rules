@@ -38,6 +38,22 @@ service cloud.firestore {
     }
 
     // ---- Entity validation blueprint ----
+    function isValidPhotoDataUrl(val) {
+      return val is string
+        && val.size() <= 160000
+        && (
+          val.size() == 0
+          || (
+            val.size() > 23
+            && (
+              val[0:23] == 'data:image/jpeg;base64,'
+              || val[0:23] == 'data:image/webp;base64,'
+              || val[0:22] == 'data:image/png;base64,'
+            )
+          )
+        );
+    }
+
     function isValidGuestNames(data) {
       return data.guestNames is list
         && data.guestNames.size() <= 10
@@ -81,6 +97,7 @@ service cloud.firestore {
           'declineReason',
           'iconicTitle',
           'signatureQuote',
+          'photoDataUrl',
           'passId',
           'createdAt',
           'updatedAt'
@@ -96,6 +113,7 @@ service cloud.firestore {
           'declineReason',
           'iconicTitle',
           'signatureQuote',
+          'photoDataUrl',
           'passId',
           'createdAt',
           'updatedAt'
@@ -119,6 +137,7 @@ service cloud.firestore {
         && data.iconicTitle.size() <= 80
         && data.signatureQuote is string
         && data.signatureQuote.size() <= 500
+        && isValidPhotoDataUrl(data.photoDataUrl)
         && data.passId is string
         && data.passId.size() >= 10
         && data.passId.size() <= 24
@@ -160,6 +179,7 @@ service cloud.firestore {
           'declineReason',
           'iconicTitle',
           'signatureQuote',
+          'photoDataUrl',
           'updatedAt'
         ]);
 
