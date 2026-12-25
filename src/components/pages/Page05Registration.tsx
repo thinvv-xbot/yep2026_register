@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   Edit3,
+  Lightbulb,
   Loader2,
   LogOut,
   Minus,
@@ -16,9 +17,15 @@ import {
   Upload,
   UserCheck,
   UserX,
+  X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { DEPARTMENTS, ICONIC_TITLE_SUGGESTIONS } from '../../data/eventContent';
+import { createPortal } from 'react-dom';
+import {
+  DEPARTMENTS,
+  ICONIC_TITLE_SUGGESTIONS,
+  QUOTE_PROMPT_SECTIONS,
+} from '../../data/eventContent';
 import {
   isGoogleSheetsConfigured,
   submitRegistrationToSheet,
@@ -115,6 +122,51 @@ function validateField<K extends keyof RegistrationFormData>(
   return undefined;
 }
 
+function matchesPromptLine(line: string, starter: string): boolean {
+  const trimmedLine = line.trim();
+  const trimmedStarter = starter.trim();
+  if (!trimmedLine || !trimmedStarter) return false;
+  if (trimmedLine === trimmedStarter) return true;
+
+  const startsWithEllipsis = trimmedStarter.startsWith('...');
+  const endsWithEllipsis = trimmedStarter.endsWith('...');
+  const parts = trimmedStarter.split('...').filter((part) => part.length > 0);
+  if (parts.length === 0) return false;
+
+  let searchIndex = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const part = i === 0 && !startsWithEllipsis ? parts[i].trimStart() : parts[i];
+    if (i === 0 && !startsWithEllipsis) {
+      if (!trimmedLine.startsWith(part)) return false;
+      searchIndex = part.length;
+    } else {
+      const idx = trimmedLine.indexOf(part, searchIndex);
+      if (idx === -1) return false;
+      searchIndex = idx + part.length;
+    }
+  }
+
+  if (!endsWithEllipsis) {
+    const lastPart = parts[parts.length - 1].trimEnd();
+    if (!trimmedLine.endsWith(lastPart)) return false;
+  }
+
+  return true;
+}
+
+function getMatchedPromptIds(text: string): string[] {
+  const lines = text.split('\n');
+  const matched: string[] = [];
+  for (const section of QUOTE_PROMPT_SECTIONS) {
+    for (const q of section.questions) {
+      if (lines.some((line) => matchesPromptLine(line, q.starter))) {
+        matched.push(q.id);
+      }
+    }
+  }
+  return matched;
+}
+
 export function Page05Registration({
   formData,
   onChangeField,
@@ -143,12 +195,31 @@ export function Page05Registration({
   const [focusedGuestIndex, setFocusedGuestIndex] = useState<number | null>(null);
   const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
   const [photoSizeKb, setPhotoSizeKb] = useState<number | null>(null);
+  const [showQuoteModal, setShowQuoteModal] = useState(false);
+  const [modalDraft, setModalDraft] = useState('');
+  const [usedPromptIds, setUsedPromptIds] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const quoteTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const modalDraftRef = useRef<HTMLTextAreaElement | null>(null);
   const stageTimerRef = useRef<number | null>(null);
   const formBodyRef = useRef<HTMLDivElement | null>(null);
   const scrollTimerRef = useRef<number | null>(null);
 
   const prevRecordPassIdRef = useRef<string | null>(submittedRecord?.passId ?? null);
+
+  useEffect(() => {
+    if (!showQuoteModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setShowQuoteModal(false);
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [showQuoteModal]);
 
   useEffect(() => {
     const nextPassId = submittedRecord?.passId ?? null;
@@ -160,9 +231,68 @@ export function Page05Registration({
       setTouched({});
       setSubmitError(null);
       setPhotoSizeKb(null);
+      setShowQuoteModal(false);
     }
     prevRecordPassIdRef.current = nextPassId;
   }, [submittedRecord]);
+
+  const handleOpenQuoteModal = () => {
+    const initialDraft = formData.signatureQuote;
+    setModalDraft(initialDraft);
+    setUsedPromptIds(getMatchedPromptIds(initialDraft));
+    setShowQuoteModal(true);
+  };
+
+  const handleTogglePromptStarter = (promptId: string, starter: string) => {
+    const cleanStarter = starter.trimEnd();
+    const isAlreadyUsed = usedPromptIds.includes(promptId);
+
+    if (isAlreadyUsed) {
+      setUsedPromptIds((prev) => prev.filter((id) => id !== promptId));
+      setModalDraft((prev) => {
+        const lines = prev.split('\n');
+        let removed = false;
+        const remaining = lines.filter((line) => {
+          if (!removed && matchesPromptLine(line, cleanStarter)) {
+            removed = true;
+            return false;
+          }
+          return true;
+        });
+        return remaining.join('\n').replace(/^\n+|\n+$/g, '');
+      });
+      return;
+    }
+
+    setUsedPromptIds((prev) => [...prev, promptId]);
+    setModalDraft((prev) => {
+      const next = prev.trim()
+        ? `${prev.trimEnd()}\n${cleanStarter}`
+        : cleanStarter;
+      return next.slice(0, 500);
+    });
+    window.setTimeout(() => {
+      const el = modalDraftRef.current;
+      if (el) {
+        el.focus();
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      }
+    }, 40);
+  };
+
+  const handleApplyModalDraft = () => {
+    handleUpdate('signatureQuote', modalDraft.slice(0, 500));
+    setShowQuoteModal(false);
+    window.setTimeout(() => {
+      const el = quoteTextareaRef.current;
+      if (el) {
+        el.focus();
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      }
+    }, 60);
+  };
 
   const scrollFormToBottom = () => {
     if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
@@ -839,7 +969,7 @@ export function Page05Registration({
                         )}
                       </div>
                       <p className="mt-1 text-[9.5px] leading-tight text-[#6B7A94]">
-                        JPG / PNG / WebP · Tự động nén để in lên thiệp mời
+                        Hỗ trợ JPG / PNG / WebP
                       </p>
                     </div>
                   </div>
@@ -903,21 +1033,33 @@ export function Page05Registration({
 
                 {/* Row 4: Optional Signature Quote */}
                 <div className="pt-1.5">
-                  <label
-                    htmlFor="icon-quote"
-                    className={`mb-0.5 flex items-center justify-between text-[10px] font-semibold tracking-[0.15em] uppercase ${
-                      focusedField === 'signatureQuote' ? 'text-[#081228]' : 'text-[#3A4A66]'
-                    }`}
-                  >
-                    <span>
-                      Một chút chia sẻ <span className="font-mono text-[8.5px] text-[#6B7A94]">Tùy chọn</span>
-                    </span>
-                    <span className="font-mono text-[9px] text-[#6B7A94] tabular-nums">
-                      {formData.signatureQuote.length}
-                    </span>
-                  </label>
+                  <div className="mb-0.5 flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="icon-quote"
+                      className={`text-[10px] font-semibold tracking-[0.15em] uppercase ${
+                        focusedField === 'signatureQuote' ? 'text-[#081228]' : 'text-[#3A4A66]'
+                      }`}
+                    >
+                      Một chút chia sẻ{' '}
+                      <span className="font-mono text-[8.5px] text-[#6B7A94]">Tùy chọn</span>
+                    </label>
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={handleOpenQuoteModal}
+                        className="flex items-center gap-1 text-[10px] font-medium text-[#126BFF] underline decoration-[#126BFF]/40 underline-offset-2 transition-colors hover:text-[#081228] hover:decoration-[#081228]/50 whitespace-nowrap cursor-pointer"
+                      >
+                        <Lightbulb className="h-3 w-3 shrink-0" />
+                        <span>Gợi ý</span>
+                      </button>
+                      <span className="font-mono text-[9px] text-[#6B7A94] tabular-nums">
+                        {formData.signatureQuote.length}/500
+                      </span>
+                    </div>
+                  </div>
                   <div className="relative">
                     <textarea
+                      ref={quoteTextareaRef}
                       id="icon-quote"
                       rows={3}
                       maxLength={500}
@@ -1282,6 +1424,197 @@ export function Page05Registration({
           )}
         </AnimatePresence>
       </div>
+
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {showQuoteModal && (
+              <motion.div
+                key="quote-prompt-modal"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                onClick={() => setShowQuoteModal(false)}
+                onPointerDown={stopFlipDrag}
+                onWheel={(e) => e.stopPropagation()}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="quote-prompt-title"
+                className="fixed inset-0 z-[100] flex items-center justify-center bg-[#081228]/45 p-3 sm:p-4 backdrop-blur-[2px]"
+              >
+                <motion.div
+                  initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 8, scale: 0.98 }}
+                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="relative flex max-h-[88dvh] w-full max-w-[540px] flex-col overflow-hidden border border-[#081228]/20 border-t-[3px] border-t-[#126BFF] bg-[#F4F3EF] shadow-[0_24px_60px_-16px_rgba(8,18,40,0.45)]"
+                >
+                  <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#081228]/14 bg-white px-5 py-3.5">
+                    <div>
+                      <p className="font-mono text-[9.5px] font-medium tracking-[0.22em] text-[#126BFF] uppercase">
+                        Gợi ý chia sẻ · 2026
+                      </p>
+                      <h3
+                        id="quote-prompt-title"
+                        className="mt-0.5 font-display text-[18px] font-black italic leading-tight text-[#081228]"
+                      >
+                        Ghép câu chuyện từ từng phần gợi ý
+                      </h3>
+                      <p className="mt-1 text-[11.5px] leading-snug text-[#43536E]">
+                        Nếu bí văn quá thì hãy dùng các câu hỏi dưới đây như một sự trợ giúp nhé. Chọn 1–2 gợi ý ở mỗi phần để ghép thành đoạn chia sẻ hoàn chỉnh rồi chỉnh sửa ngay bên dưới.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuoteModal(false)}
+                      aria-label="Đóng hộp gợi ý"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center border border-[#081228]/15 bg-white text-[#43536E] transition-colors hover:border-[#126BFF] hover:text-[#126BFF] cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {/* Scrollable sectioned prompt cards */}
+                  <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
+                    {QUOTE_PROMPT_SECTIONS.map((section) => {
+                      const pickedInSection = section.questions.filter((q) =>
+                        usedPromptIds.includes(q.id)
+                      ).length;
+
+                      return (
+                        <section key={section.id} className="space-y-1.5">
+                          <div className="flex items-baseline justify-between gap-2 border-b border-[#081228]/14 pb-1">
+                            <div className="flex items-baseline gap-2">
+                              <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-[#126BFF] tabular-nums">
+                                PHẦN {section.index}
+                              </span>
+                              <h4 className="font-display text-[13.5px] font-extrabold italic text-[#081228]">
+                                {section.title}
+                              </h4>
+                            </div>
+                            <span className="font-mono text-[9px] text-[#6B7A94] tabular-nums">
+                              {pickedInSection > 0
+                                ? `Đã chọn ${pickedInSection} ý`
+                                : section.subtitle}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            {section.questions.map((item) => {
+                              const isUsed = usedPromptIds.includes(item.id);
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  aria-pressed={isUsed}
+                                  onClick={() =>
+                                    handleTogglePromptStarter(item.id, item.starter)
+                                  }
+                                  className={`group flex w-full items-start gap-2.5 border px-3 py-2 text-left transition-all cursor-pointer ${
+                                    isUsed
+                                      ? 'border-[#126BFF]/60 bg-[#126BFF]/[0.06]'
+                                      : 'border-[#081228]/14 bg-white hover:border-[#126BFF] hover:bg-[#126BFF]/[0.03]'
+                                  }`}
+                                >
+                                  <span
+                                    className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center border text-[10px] transition-colors ${
+                                      isUsed
+                                        ? 'border-[#126BFF] bg-[#126BFF] text-white'
+                                        : 'border-[#081228]/20 text-[#6B7A94] group-hover:border-[#126BFF] group-hover:text-[#126BFF]'
+                                    }`}
+                                  >
+                                    {isUsed ? (
+                                      <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                                    ) : (
+                                      <Plus className="h-2.5 w-2.5" />
+                                    )}
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block text-[12px] font-medium leading-snug text-[#081228]">
+                                      {item.question}
+                                    </span>
+                                    <span className="mt-0.5 block font-mono text-[9px] text-[#6B7A94]">
+                                      {isUsed ? 'Bấm để bỏ gợi ý này' : `+ “${item.starter}”`}
+                                    </span>
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    })}
+                  </div>
+
+                  {/* Pinned inline composer so users can assemble and tweak before applying */}
+                  <div className="shrink-0 border-t border-[#081228]/16 bg-white px-4 py-3">
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="modal-quote-draft"
+                        className="text-[10px] font-semibold tracking-[0.14em] text-[#3A4A66] uppercase"
+                      >
+                        Đoạn chia sẻ của bạn
+                      </label>
+                      <div className="flex items-center gap-3">
+                        {modalDraft.trim().length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModalDraft('');
+                              setUsedPromptIds([]);
+                            }}
+                            className="text-[10px] font-medium text-[#6B7A94] hover:text-rose-700 cursor-pointer"
+                          >
+                            Xóa nháp
+                          </button>
+                        )}
+                        <span className="font-mono text-[9px] text-[#6B7A94] tabular-nums">
+                          {modalDraft.length}/500
+                        </span>
+                      </div>
+                    </div>
+
+                    <textarea
+                      ref={modalDraftRef}
+                      id="modal-quote-draft"
+                      rows={3}
+                      maxLength={500}
+                      value={modalDraft}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setModalDraft(nextVal);
+                        setUsedPromptIds(getMatchedPromptIds(nextVal));
+                      }}
+                      placeholder="Bấm chọn 1–2 câu hỏi ở từng phần phía trên để ghép ý hoặc tự viết tại đây..."
+                      className="w-full resize-none border border-[#081228]/18 bg-[#F4F3EF]/55 px-3 py-2 text-[12px] leading-snug text-[#081228] placeholder:text-[#7A889E] focus:border-[#126BFF] focus:bg-white focus:outline-none"
+                    />
+
+                    <div className="mt-2.5 flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowQuoteModal(false)}
+                        className="h-9 border border-[#081228]/20 bg-white px-3.5 text-[12px] font-medium text-[#16223A] transition-colors hover:border-[#081228]/50 hover:text-[#081228] cursor-pointer"
+                      >
+                        Đóng
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleApplyModalDraft}
+                        className="flex h-9 items-center gap-1.5 bg-[#126BFF] px-4 font-display text-[11px] font-extrabold italic tracking-[0.1em] text-white uppercase shadow-[0_6px_16px_-6px_rgba(18,107,255,0.55)] transition-colors hover:bg-[#0D59DB] cursor-pointer"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Đưa vào form</span>
+                      </button>
+                    </div>
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
     </div>
   );
 }
